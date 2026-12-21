@@ -1,0 +1,28 @@
+{
+  "name": "nym-bsc-wallet-spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.17"
+  },
+  "dependencies": {
+    "@nymproject/mix-fetch": "^3.1.2",
+    "viem": "^2.58.14"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "live": "tsx scripts/live-node.ts",
+    "build:web": "vite build",
+    "dev:web": "vite"
+  }
+}

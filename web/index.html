@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Fail closed: the page may only reach Nym's bootstrap hosts and a WebSocket gateway.
+      wss: is open to any gateway for now because the gateway is picked at run time.
+      Next step: pin preferredGateway and list its host here instead.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://validator.nymtech.net https://rpc.nymtech.net https://nymvpn.com https://nym-frontdoor.global.ssl.fastly.net https://nymvpn-frontdoor.global.ssl.fastly.net https://nym-frontdoor.vercel.app wss: data: blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    />
+    <title>Nym BSC wallet spike</title>
+  </head>
+  <body>
+    <h1>Nym BSC wallet spike (testnet)</h1>
+    <p id="status">Starting the mixnet tunnel…</p>
+    <pre id="out"></pre>
+    <button id="leak">Try a direct fetch (should be blocked)</button>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
