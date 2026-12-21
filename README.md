@@ -20,7 +20,7 @@ Node 22.17 or later.
 
 ```
 npm install
-npm test             # 24 offline tests, no network
+npm test             # 25 offline tests, no network
 npm run typecheck
 npm run live         # real tunnel, BSC testnet reads, IP check, leak guard; writes report/spike-report.md
 npm run dev:web      # browser page on the mixnet

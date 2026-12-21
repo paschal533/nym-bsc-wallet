@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { createSocket } from 'node:dgram';
 import { connect } from 'node:net';
@@ -8,6 +9,12 @@ let server: Server;
 let port = 0;
 beforeAll(async () => {
   server = createServer((_q, s) => s.end('ok'));
+  server.on('upgrade', (q, sock) => {
+    const accept = createHash('sha1').update(`${q.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    sock.on('error', () => {});
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sock.on('data', () => sock.end());
+  });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   port = (server.address() as { port: number }).port;
 });
@@ -50,10 +57,29 @@ describe('Node leak guard', () => {
     expect(g.seen.length).toBe(before);
   });
 
-  it('learns the entry gateway from the first WebSocket connect', () => {
-    const g = new LeakGuard([], { learnGatewayFromWebSocket: true });
-    expect(g.isAllowed('gw.example')).toBe(false);
-    g.learned.add('gw.example');
-    expect(g.isAllowed('GW.example')).toBe(true);
+  /** Opens a real WebSocket to `host` on the local server, which answers the handshake. */
+  const openWs = (host: string) => new Promise<void>((res, rej) => {
+    const ws = new WebSocket(`ws://${host}:${port}/`);
+    ws.onopen = () => { ws.close(); res(); };
+    ws.onerror = () => rej(new Error('ws failed'));
+  });
+
+  it('learns the entry gateway from the first real WebSocket, and only that one', async () => {
+    const g = new LeakGuard([], { learnGatewayFromWebSocket: true }).start();
+    await openWs('localhost');
+    expect([...g.learned]).toEqual(['localhost']);
+    expect(g.leaks()).toEqual([]);
+    await openWs('127.0.0.1');
+    g.stop();
+    expect([...g.learned]).toEqual(['localhost']);
+    expect(g.leaks().some((l) => l.host === '127.0.0.1')).toBe(true);
+  });
+
+  it('does not learn a gateway from a plain fetch', async () => {
+    const g = new LeakGuard([], { learnGatewayFromWebSocket: true }).start();
+    await (await fetch(`http://localhost:${port}/`)).text();
+    g.stop();
+    expect(g.learned.size).toBe(0);
+    expect(g.leaks().some((l) => l.host === 'localhost')).toBe(true);
   });
 });

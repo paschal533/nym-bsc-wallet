@@ -54,11 +54,17 @@ export class LeakGuard {
     const onUndici = (msg: unknown) => {
       const p = (msg as { connectParams?: { hostname?: string; host?: string; port?: string | number; protocol?: string } }).connectParams ?? {};
       const host = (p.hostname ?? p.host ?? 'unknown').toLowerCase();
-      // The tunnel's first WebSocket goes to the entry gateway, chosen at run time.
-      if (this.learnGateways && (p.protocol === 'wss:' || p.protocol === 'ws:') && this.learned.size === 0) this.learned.add(host);
       this.record({ source: 'undici', host, port: p.port === undefined || p.port === '' ? undefined : Number(p.port) });
     };
-    for (const [name, fn] of [['net.client.socket', onNet], ['udp.socket', onUdp], ['undici:client:beforeConnect', onUndici]] as const) {
+    const onRequest = (msg: unknown) => {
+      // undici rewrites wss: to https: before it connects, so beforeConnect cannot tell a WebSocket
+      // from a fetch. The request can: it asks for a websocket upgrade. It is created before the
+      // connect, and the tunnel's first WebSocket goes to the entry gateway.
+      if (!this.learnGateways || this.learned.size > 0) return;
+      const r = (msg as { request?: { origin?: string | URL; upgrade?: string | boolean | null } }).request;
+      if (r?.upgrade === 'websocket' && r.origin) this.learned.add(new URL(r.origin).hostname.toLowerCase());
+    };
+    for (const [name, fn] of [['net.client.socket', onNet], ['udp.socket', onUdp], ['undici:client:beforeConnect', onUndici], ['undici:request:create', onRequest]] as const) {
       dc.subscribe(name, fn);
       this.unsubs.push(() => dc.unsubscribe(name, fn));
     }
