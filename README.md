@@ -67,36 +67,36 @@ An open route sends and receives even when nobody uses it. In a run on a Windows
 - a route opens when its account is first shown, and closes 60 s after its last call
 - refreshing stops when the tab is hidden, or after 5 minutes without a click or key press
 
-This has a price. A newly shown account waits for its tunnel, then for a name lookup, a TLS handshake and the first answer, all over the mixnet. In the live runs below that took 19 to 31 s when nothing went wrong. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
+This has a price. A newly shown account waits for its tunnel, then for a name lookup, a TLS handshake and the first answer, all over the mixnet. In the latest live run below that took 12 to 22 s. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
 
 ### Live runs
 
 `npm run accounts` opens the wallet page, shows each account twice, and checks that no exit saw two of them. It times every opening and splits the first request on each route into name lookup, connection and answer. The result goes to the terminal and to `report/accounts.md`. `npm run accounts:costs` also measures idle routes under three of Nym's traffic settings. `npm run wallet` opens the same page to click through.
 
-Three runs on December 22, 2026, in Chrome 158 on one Windows laptop, against BSC testnet. The first two showed four accounts and then the first one again. The third showed all four twice:
+Four runs on December 22, 2026, in Chrome 158 on one Windows laptop, against BSC testnet. The first two showed four accounts and then the first one again. The other two showed all four twice:
 
-| | Calls one by one | Calls in one batch | Batch, and a second route when one is quiet |
-|---|---|---|---|
-| Exits that carried calls | 5, none shared by two accounts | 6, none shared | 8, none shared |
-| First balance | 21.9 to 30.6 s | 19.8 to 27.5 s, and once 98.2 s | 19.0 to 31.2 s, median 24.9 s |
-| Failed refreshes | 0 | 1 | 0 |
-| Data | 59.8 MB up, 43.3 MB down in 260 s | 65.7 MB up, 44.0 MB down in 312 s | 48.7 MB up, 34.2 MB down in 295 s |
+| | Calls one by one | Calls in one batch | Batch, and a second route when one is quiet | The same, asking Cloudflare first |
+|---|---|---|---|---|
+| Exits that carried calls | 5, none shared by two accounts | 6, none shared | 8, none shared | 8, none shared |
+| First balance | 21.9 to 30.6 s | 19.8 to 27.5 s, and once 98.2 s | 19.0 to 31.2 s, median 24.9 s | 12.2 to 21.6 s, median 15.1 s |
+| Failed refreshes | 0 | 1 | 0 | 0 |
+| Data | 59.8 MB up, 43.3 MB down in 260 s | 65.7 MB up, 44.0 MB down in 312 s | 48.7 MB up, 34.2 MB down in 295 s | 38.7 MB up, 27.2 MB down in 223 s |
 
-The third run closed idle routes after 20 s instead of 60 s, so its data use does not compare directly.
+The last two runs closed idle routes after 20 s instead of 60 s, so their data use does not compare with the first two.
 
-The 98.2 s was one exit that brought its tunnel up in 10 s and then never delivered an answer. The wallet of that run tried it twice, then waited for the next refresh before it opened another route. In the third run one route was quiet for 15 s, so the wallet opened a second one beside it. The first then answered after 16.6 s and was kept. That shows the second route opens when it should. No live run has yet had an exit that stays silent, so taking over from one is tested offline only.
+The 98.2 s was one exit that brought its tunnel up in 10 s and then never delivered an answer. The wallet of that run tried it twice, then waited for the next refresh before it opened another route. In the third run one route was quiet for 15 s, so the wallet opened a second one beside it. The first then answered after 16.6 s and was kept. That shows the second route opens when it should. The fourth run needed none. No live run has yet had an exit that stays silent, so taking over from one is tested offline only.
 
-The third run also timed the first request on each route, from the Nym SDK's debug log:
+The last two runs also timed the first request on each route, from the Nym SDK's debug log:
 
-| Part, after the tunnel was up | 8 routes |
-|---|---|
-| Name lookup | 7.8 to 12.1 s |
-| Connection and TLS | 1.9 to 3.5 s |
-| Answer | 0.6 to 1.2 s |
+| Part, after the tunnel was up | Quad9 first, 8 routes | Cloudflare first, 8 routes |
+|---|---|---|
+| Name lookup | 7.8 to 12.1 s | 2.3 to 4.0 s |
+| Connection and TLS | 1.9 to 3.5 s | 1.8 to 3.7 s |
+| Answer | 0.6 to 1.2 s | 0.6 to 1.1 s |
 
-The lookup is most of it. On all eight routes the first resolver failed and the second, 1.1.1.1, answered. The Nym SDK asks Quad9 (9.9.9.9), then Cloudflare (1.1.1.1), then Google (8.8.8.8). The run did not record why Quad9 failed. The wallet now asks Cloudflare first, through the SDK's own `dohEndpoints` option. That has not run live yet.
+The lookup was most of it. The Nym SDK asks Quad9 (9.9.9.9), then Cloudflare (1.1.1.1), then Google (8.8.8.8). In the third run Quad9 failed on all eight routes and Cloudflare then answered. That run did not record why. The wallet now asks Cloudflare first, through the SDK's own `dohEndpoints` option. In the fourth run it answered on all eight routes, and no lookup failed. The tunnels also came up a little faster in that run, so not all of the gain is the lookup's.
 
-Every lookup still goes through the mixnet, so a resolver sees an exit's address and the RPC's name, not yours. Nym puts Quad9 first as the more private choice, so this trades some of that preference for time. In that run it was Cloudflare that answered every time anyway. Skipping the lookup with a fixed IP is not an option here: the TLS certificate is checked against the RPC's name, and the provider can move to another address at any time.
+Every lookup still goes through the mixnet, so a resolver sees an exit's address and the RPC's name, not yours. Nym puts Quad9 first as the more private choice, so this trades some of that preference for time. In the third run it was Cloudflare that answered every time anyway. Skipping the lookup with a fixed IP is not an option here: the TLS certificate is checked against the RPC's name, and the provider can move to another address at any time.
 
 | One idle route | Up | Down | Per hour |
 |---|---|---|---|
@@ -108,7 +108,7 @@ Every lookup still goes through the mixnet, so a resolver sees an exit's address
 
 What these runs do not show:
 
-- They are three runs on one laptop, with testnet reads only. No transaction was sent.
+- They are four runs on one laptop, with testnet reads only. No transaction was sent.
 - The list of what each exit carried comes from the wallet's own record of what it sent, not from a provider's log. The exit is a node key read from the Nym SDK's own log.
 - The linkability table above is a model. These runs did not measure it.
 
