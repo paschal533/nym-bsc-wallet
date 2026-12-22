@@ -66,13 +66,35 @@ An open route sends and receives even when nobody uses it. In a run on a Windows
 - a route opens when its account is first shown, and closes 60 s after its last call
 - refreshing stops when the tab is hidden, or after 5 minutes without a click or key press
 
-This has a price. A new route takes 11 to 13 s, so the first balance is slow. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
+This has a price. In the live run below, a newly shown account took 22 to 31 s to show its first balance. The tunnel itself took 11 to 13 s in the route test. The rest is most likely the first name lookup and TLS handshake over the mixnet, then four RPC calls made one after another, but the run did not time those parts separately. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
+
+### Live run
 
 `npm run accounts` opens the wallet page, shows each account in turn, and checks that no exit saw two of them. It then measures an idle route under three of Nym's traffic settings. The result goes to the terminal and to `report/accounts.md`. `npm run wallet` opens the same page to click through.
 
+One run on December 22, 2026, in Chrome 158 on one Windows laptop, against BSC testnet:
+
+- Four accounts were shown, then the first one again. They left through 5 different exits, and no exit carried two accounts.
+- First balance after 21.9 to 30.6 s. No refresh failed.
+- 59.8 MB up and 43.3 MB down in 260 s.
+
+| One idle route | Up | Down | Per hour |
+|---|---|---|---|
+| Nym's defaults | 136 KB/s | 100 KB/s | 0.85 GB |
+| Cover traffic off | not measured, the check timed out | | |
+| Cover traffic and steady stream off | 0 KB/s | 0 KB/s | 0 GB |
+
+What this run does not show:
+
+- It is one run on one laptop, with testnet reads only. No transaction was sent.
+- The list of what each exit carried comes from the wallet's own record of what it sent, not from a provider's log. The exit is a node key read from the Nym SDK's own log.
+- The linkability table above is a model. This run did not measure it.
+
 ## Cover traffic
 
-The wallet page uses Nym's default, which is on. `npm run live` turns it **off**, which is faster and weaker: someone watching both ends of the mixnet can match timing more easily. The report states the setting. `npm run live:cover` leaves it on.
+The wallet page keeps Nym's defaults: cover traffic and the steady packet stream are both on. Together they make it hard to see when you are really doing something. With both off an idle route costs nothing, but every packet that leaves is then a real one, so its timing shows. The wallet does not offer that. If it ever does, it has to be a choice you make yourself, with this cost stated.
+
+`npm run live` turns cover traffic **off**, which is faster and weaker: someone watching both ends of the mixnet can match timing more easily. The report states the setting. `npm run live:cover` leaves it on.
 
 ## Clearnet exceptions
 
