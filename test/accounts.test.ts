@@ -120,7 +120,7 @@ describe('the walk through every account', () => {
       onState: (a, s) => listener(a, s), onError: (_a, e) => errors.push(String(e)),
     });
     for (let i = 0; i < 4; i++) accounts.add();
-    const run = runWalk({ accounts, sent, errors, openRoute: r.open, say: () => {}, onState: (f) => { listener = f; }, now: () => Date.now() });
+    const run = runWalk({ accounts, sent, errors, openRoute: r.open, say: () => {}, onState: (f) => { listener = f; }, onOpen: () => {}, now: () => Date.now() });
     await vi.advanceTimersByTimeAsync(400_000);
     return { r, result: await run };
   };
@@ -129,7 +129,7 @@ describe('the walk through every account', () => {
     const { r, result } = await walk();
     expect(result.why).toEqual([]);
     expect(result.steps.map((s) => s.refreshes > 0)).toEqual([true, true, true, true, true]);
-    expect(result.visitors.every((v) => v.addresses.length === 1 && v.ids.join() === '1')).toBe(true);
+    expect(result.visitors.every((v) => v.addresses.length === 1 && /^1,2(,3)?$/.test(v.ids.join()))).toBe(true);
     expect(result.costs.map((c) => c.works)).toEqual([true, true, true]);
     expect(r.live()).toBe(0);
     const md = renderWalk(result, 'test');
@@ -184,7 +184,9 @@ describe('several accounts', () => {
     expect(new Set(seen)).toEqual(new Set([a, b]));
     const who = r.all.map((x) => w.list.filter((adr) => x.bodies.join().toLowerCase().includes(adr.slice(2).toLowerCase())));
     expect(who).toEqual([[a], [b]]);
-    expect(new Set(r.all.flatMap((x) => x.bodies.map((s) => JSON.parse(s).id)))).toEqual(new Set([1]));
+    // One batch per refresh, counted from 1 whatever the account did before.
+    for (const s of r.all.flatMap((x) => x.bodies)) { const ids = JSON.parse(s).map((c: { id: number }) => c.id); expect(ids).toEqual(ids.map((_: number, i: number) => i + 1)); }
+    expect(r.all[0].bodies.map((s) => JSON.parse(s).length)[0]).toBe(4);
   });
 
   it('refreshes only the account on screen, and touches no other one', async () => {
@@ -204,6 +206,14 @@ describe('several accounts', () => {
     expect(r.live()).toBe(0);
     w.resume(); await vi.advanceTimersByTimeAsync(500);
     expect([r.live(), seen.length]).toEqual([1, n + 1]);
+  });
+
+  it('shows nothing when the RPC is on another chain', async () => {
+    const r = routes(), seen: string[] = [], errors: string[] = [];
+    const w = new Accounts({ rpcUrl: DEFAULT_RPC_URL, onState: (a) => seen.push(a), onError: (_a, e) => errors.push(String(e)),
+      openRoute: async (o) => ({ ...(await r.open(o)), fetch: fakeRpc({ chainId: 56 }).fetchFn }) });
+    w.show(w.add()); await vi.advanceTimersByTimeAsync(500);
+    expect([seen, errors.length]).toEqual([[], 1]);
   });
 
   it('closes everything on lock', async () => {

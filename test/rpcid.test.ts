@@ -32,7 +32,7 @@ describe('request ids', () => {
     const wa = createWalletCore({ rpcUrl: DEFAULT_RPC_URL, fetchFn: a.fetchFn });
     const wb = createWalletCore({ rpcUrl: DEFAULT_RPC_URL, fetchFn: b.fetchFn });
     for (let i = 0; i < 3; i++) { await wa.blockNumber(); await wb.nativeBalance(); }
-    expect(new Set([...a.ids, ...b.ids])).toEqual(new Set([1]));
+    expect(new Set([...a.ids, ...b.ids].flat())).toEqual(new Set([1]));
   });
 
   it('gives a batch ids 1..n and returns each reply to its own caller, even out of order', async () => {

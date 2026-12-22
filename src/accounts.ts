@@ -83,11 +83,16 @@ export class Accounts {
   private async refresh(a: Address): Promise<void> {
     try {
       const c = this.core(a);
-      if (!this.checked.has(a)) { await c.checkChain(); this.checked.add(a); }
-      const block = await c.blockNumber();
-      const native = await c.nativeBalance();
-      const tokens: Record<Address, bigint> = {};
-      for (const t of this.o.tokens ?? []) tokens[t] = await c.tokenBalance(t);
+      const wanted = this.o.tokens ?? [];
+      // Asked together, so they go out as one batch. If the chain check fails, none of it is shown.
+      const [, block, native, ...held] = await Promise.all([
+        this.checked.has(a) ? undefined : c.checkChain(),
+        c.blockNumber(),
+        c.nativeBalance(),
+        ...wanted.map((t) => c.tokenBalance(t)),
+      ]);
+      this.checked.add(a);
+      const tokens = Object.fromEntries(wanted.map((t, k) => [t, held[k]])) as Record<Address, bigint>;
       this.o.onState?.(a, { block, native, tokens });
     } catch (e) {
       this.o.onError?.(a, e);

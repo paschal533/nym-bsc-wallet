@@ -66,7 +66,7 @@ An open route sends and receives even when nobody uses it. In a run on a Windows
 - a route opens when its account is first shown, and closes 60 s after its last call
 - refreshing stops when the tab is hidden, or after 5 minutes without a click or key press
 
-This has a price. In the live run below, a newly shown account took 22 to 31 s to show its first balance. The tunnel itself took 11 to 13 s in the route test. The rest is most likely the first name lookup and TLS handshake over the mixnet, then four RPC calls made one after another, but the run did not time those parts separately. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
+This has a price. In the live run below, a newly shown account took 22 to 31 s to show its first balance. The tunnel itself took 11 to 13 s in the route test. The rest is most likely the first name lookup and TLS handshake over the mixnet, then four RPC calls made one after another. They now go out as one batch, and `npm run accounts` times the route and the balance separately, but that version has not run live yet. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
 
 ### Live run
 

@@ -19,8 +19,8 @@ export const providerView = (sent: Sent[], accounts: readonly string[]): Visitor
     const body = s.body?.toLowerCase() ?? '';
     for (const a of accounts) if (body.includes(a.slice(2).toLowerCase()) && !v.addresses.includes(a)) v.addresses.push(a);
     try {
-      const x = JSON.parse(s.body ?? '') as { id?: unknown };
-      if (!v.ids.includes(x.id)) v.ids.push(x.id);
+      const x: unknown = JSON.parse(s.body ?? '');
+      for (const { id } of (Array.isArray(x) ? x : [x]) as Array<{ id?: unknown }>) if (!v.ids.includes(id)) v.ids.push(id);
     } catch { /* not JSON-RPC */ }
   }
   return [...by.values()];

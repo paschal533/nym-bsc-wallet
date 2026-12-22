@@ -14,6 +14,7 @@ const sent: Sent[] = [];
 const errors: string[] = [];
 const rows = new Map<string, { state?: AccountState; route: string }>();
 let listener: (a: string, s: AccountState) => void = () => {};
+let opened: (a: string) => void = () => {};
 
 const accounts = new Accounts({
   rpcUrl: DEFAULT_RPC_URL,
@@ -23,7 +24,7 @@ const accounts = new Accounts({
   pool: {
     maxOpen: 4,
     onCall: (c) => { sent.push({ t: Date.now(), exit: c.exit, body: c.body }); draw(); },
-    onChange: (a, s, r) => { rows.get(a)!.route = s === 'opening' ? 'opening…' : s === 'open' ? `exit ${r?.exit ? short(r.exit) : 'open'}` : 'closed'; draw(); },
+    onChange: (a, s, r) => { if (s === 'open') opened(a); rows.get(a)!.route = s === 'opening' ? 'opening…' : s === 'open' ? `exit ${r?.exit ? short(r.exit) : 'open'}` : 'closed'; draw(); },
   },
   // Quicker in the walk, so each account refreshes a few times while it is shown.
   clock: walk ? { meanMs: 9_000, minMs: 4_000 } : undefined,
@@ -76,7 +77,7 @@ $('leak').addEventListener('click', () => {
 
 if (walk) {
   try {
-    const result = await runWalk({ accounts, sent, errors, openRoute: openBrowserRoute, say, onState: (f) => { listener = f; } });
+    const result = await runWalk({ accounts, sent, errors, openRoute: openBrowserRoute, say, onState: (f) => { listener = f; }, onOpen: (f) => { opened = f; } });
     say(result.pass ? 'Passed. You can close this tab.' : `Not passed: ${result.why.join('; ')}`);
     await tell('/done', { result, agent: navigator.userAgent });
   } catch (e) {
