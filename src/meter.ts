@@ -7,6 +7,8 @@ export interface Meter {
   wasmBytes: number;
   /** Hosts it opened a WebSocket to: the entry gateway. */
   gateways: string[];
+  /** The exit the SDK last connected to, read from its own log. A node key, not an IP. */
+  exit?: string;
   /** Anything the page's security policy refused inside the tunnel's worker. */
   blocked: string[];
   /** The SDK's own last log lines, for working out what went wrong. */
@@ -42,7 +44,14 @@ export const meterSource = (report: string): string => `(() => {
   } });
   for (const k of ['log', 'warn', 'error']) {
     const f = console[k];
-    console[k] = (...a) => { m.log.push(k + ': ' + a.map(String).join(' ').slice(0, 300)); if (m.log.length > 40) m.log.shift(); f.apply(console, a); };
+    console[k] = (...a) => {
+      const line = a.map(String).join(' ');
+      m.log.push(k + ': ' + line.slice(0, 300));
+      if (m.log.length > 40) m.log.shift();
+      const to = /connecting to IPR [^\\s@]+@([1-9A-HJ-NP-Za-km-z]+)/.exec(line);
+      if (to) { m.exit = to[1]; report(m); }
+      f.apply(console, a);
+    };
   }
   if (globalThis.addEventListener) globalThis.addEventListener('securitypolicyviolation', (e) => { m.blocked.push(e.effectiveDirective + ' ' + e.blockedURI); });
   const tick = setInterval(() => { m.wasmBytes = memory ? memory.buffer.byteLength : 0; report(m); }, 500);

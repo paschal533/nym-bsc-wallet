@@ -10,7 +10,7 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
  * also covers the workers. The two cross-origin headers let Chrome and Edge measure memory.
  * POSTs are taken only from the page itself.
  */
-export const servePage = async (root: string, onPost: (path: string, body: unknown) => void): Promise<{ server: Server; url: string }> => {
+export const servePage = async (root: string, onPost: (path: string, body: unknown) => void): Promise<{ server: Server; origin: string }> => {
   let origin = '';
   const server = createServer((req, res) => {
     void (async () => {
@@ -38,5 +38,5 @@ export const servePage = async (root: string, onPost: (path: string, body: unkno
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as { port: number };
   origin = `http://127.0.0.1:${port}`;
-  return { server, url: `${origin}/routes.html` };
+  return { server, origin };
 };

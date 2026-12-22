@@ -86,11 +86,13 @@ describe('meter', () => {
       ${meterSource('globalThis.report')}
       const ws = new WebSocket('wss://gw.test:9001/');
       ws.send(new Uint8Array(100)); ws.send('abc'); console.log('hello');
+      console.log('[smolmix] connecting to IPR 6QrE.7LmN@GateWayKey1...');
       setTimeout(() => {}, 5000);`;
     const w = new Worker(code, { eval: true, stdout: true });
-    const m = await new Promise((r) => w.once('message', r));
+    let m: unknown;
+    for (let i = 0; i < 2; i++) m = await new Promise((r) => w.once('message', r)); // one at the exit line, one on the clock
     await w.terminate();
-    expect(m).toMatchObject({ sent: 103, received: 14, gateways: ['gw.test:9001'], log: ['log: hello'] });
+    expect(m).toMatchObject({ sent: 103, received: 14, gateways: ['gw.test:9001'], exit: 'GateWayKey1', log: ['log: hello', 'log: [smolmix] connecting to IPR 6QrE.7LmN@GateWayKey1...'] });
   });
 });
 
@@ -100,12 +102,11 @@ describe('local page server', () => {
 
   it('serves the page with the security policy, and takes posts from that page only', async () => {
     const posts: unknown[] = [];
-    const { server, url } = await servePage('web', (p, b) => posts.push([p, b]));
+    const { server, origin } = await servePage('web', (p, b) => posts.push([p, b]));
     stop = () => server.close();
-    const page = await fetch(url);
+    const page = await fetch(`${origin}/routes.html`);
     expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP);
     expect(page.headers.get('cross-origin-embedder-policy')).toBe('require-corp');
-    const origin = new URL(url).origin;
     const post = (o: string) => fetch(`${origin}/say`, { method: 'POST', headers: { origin: o }, body: '{"line":"x"}' });
     expect((await post('https://evil.test')).status).toBe(403);
     expect((await post(origin)).status).toBe(204);

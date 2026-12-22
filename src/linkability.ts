@@ -60,10 +60,15 @@ const attackers = (log: Seen[]): Record<string, Guess> => {
     return -Math.abs(xs[0].t - ys[0].t) - Math.abs(xs[xs.length - 1].t - ys[ys.length - 1].t);
   };
 
-  // One account goes quiet as another appears, when a person switches from one to the other.
-  const handover: Guess = (a, b) => {
+  // One account goes quiet as another appears, when a person switches from one to the other. The
+  // wallet is open source, so the attacker also knows how long a new route takes to come up.
+  const handover = (setup: number): Guess => (a, b) => {
     const xs = by.get(a)!, ys = by.get(b)!;
-    return -Math.min(Math.abs(ys[0].t - xs[xs.length - 1].t), Math.abs(xs[0].t - ys[ys.length - 1].t));
+    const gap = (from: Seen[], to: Seen[]) => {
+      const g = to[0].t - from[from.length - 1].t - setup;
+      return g >= -3_000 ? Math.abs(g) : Infinity; // 3 s for the mixnet's jitter
+    };
+    return -Math.min(gap(xs, ys), gap(ys, xs));
   };
 
   // One counter shared by two accounts only ever climbs, and never gives both the same id. So each
@@ -85,7 +90,7 @@ const attackers = (log: Seen[]): Record<string, Guess> => {
   };
   const ids: Guess = (a, b) => fits(by.get(a)!, by.get(b)!) + fits(by.get(b)!, by.get(a)!);
 
-  return { 'same IP': ip, 'arrives together (2 s)': near(2_000), 'arrives together (10 s)': near(10_000), 'online at the same time': session, 'one takes over from the other': handover, 'request ids': ids };
+  return { 'same IP': ip, 'arrives together (2 s)': near(2_000), 'arrives together (10 s)': near(10_000), 'online at the same time': session, 'one takes over from the other': handover(0), 'takes over after a route setup': handover(11_000), 'request ids': ids };
 };
 
 const wilson = (k: number, n: number): [number, number] => {

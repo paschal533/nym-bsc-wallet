@@ -32,12 +32,14 @@ export interface World {
   sessionMs: number;
   exits: number;
   callsPerRefresh: number;
+  /** Wait for a new route when an account is first shown. 11 to 13 s in the live run. */
+  setupMs: { from: number; to: number };
   /** Mixnet delay of one call: at least `base`, plus an exponential tail with mean `tail`. */
   delayMs: { base: number; tail: number };
 }
 
 /** 639 exits and 0.6 s to 2.6 s come from the research notes. The rest are plain guesses, stated with every result. */
-export const WORLD: World = { people: 40, accountsEach: 4, watchMs: 3_600_000, sessionMs: 3_600_000, exits: 639, callsPerRefresh: 4, delayMs: { base: 600, tail: 700 } };
+export const WORLD: World = { people: 40, accountsEach: 4, watchMs: 3_600_000, sessionMs: 3_600_000, exits: 639, callsPerRefresh: 4, setupMs: { from: 11_000, to: 13_500 }, delayMs: { base: 600, tail: 700 } };
 
 /** Small seeded generator (mulberry32), so a published number can be reproduced. */
 export const seeded = (seed: number) => () => {
@@ -66,9 +68,13 @@ export const simulate = (b: Behaviour, w: World, random: () => number): { log: S
     if (b.timing === 'together') tick(mine, from + random() * 5_000, end);
     if (b.timing === 'own clock') for (const a of mine) tick([a], from + nextGap({ random }), end);
     if (b.timing === 'on screen') {
-      // The session is cut at random points, one stretch per account. The first load is instant.
+      // The session is cut at random points, one stretch per account.
       const cuts = [0, ...Array.from({ length: mine.length - 1 }, random).sort((x, y) => x - y), 1];
-      mine.forEach((a, i) => tick([a], from + cuts[i] * w.sessionMs, Math.max(from + cuts[i + 1] * w.sessionMs, from + cuts[i] * w.sessionMs + 1)));
+      mine.forEach((a, i) => {
+        // Even an account that is left at once has asked for its balance by then.
+        const first = from + cuts[i] * w.sessionMs + w.setupMs.from + random() * (w.setupMs.to - w.setupMs.from);
+        tick([a], first, Math.max(from + cuts[i + 1] * w.sessionMs, first + 1));
+      });
     }
     let id = 0;
     for (const { t, account } of due.sort((x, y) => x.t - y.t)) {

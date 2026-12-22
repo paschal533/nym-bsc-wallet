@@ -1,7 +1,7 @@
 import type { Address, Hex } from 'viem';
 import { RefreshClocks, type ClockOptions } from './refresh.js';
 import type { OpenRoute } from './route.js';
-import { RoutePool, type PoolOptions } from './routepool.js';
+import { RoutePool, type PoolOptions, type Usage } from './routepool.js';
 import { createWalletCore, type WalletCore } from './wallet.js';
 
 export interface AccountState { native: bigint; tokens: Record<Address, bigint>; block: bigint }
@@ -19,7 +19,8 @@ export interface AccountsOptions {
 /**
  * Several accounts that do not vouch for each other. Each one has its own viem client on its own
  * Nym route, and only the account on screen refreshes. In the model (npm run linkability) that
- * beats separate clocks for all, because accounts that come online together give each other away.
+ * beats separate clocks for all when a wallet is opened for minutes, not hours, because accounts
+ * that come online together give each other away. It also keeps one route open instead of four.
  * Nothing here ever asks about two accounts in one call, so there is no multicall across them.
  */
 export class Accounts {
@@ -60,6 +61,17 @@ export class Accounts {
     this.current = a;
     this.clocks.start(a, true);
   }
+
+  /** Nobody is looking: stop asking, so the route goes idle and closes. Saves the most data. */
+  pause(): void {
+    if (this.current) this.clocks.stop(this.current);
+  }
+  resume(): void {
+    if (this.current) this.clocks.start(this.current, true);
+  }
+
+  /** Bytes through all routes so far. */
+  usage(): Usage { return this.pool.usage(); }
 
   /** Stop everything and close every route. Calls after this fail. */
   async lock(): Promise<void> {

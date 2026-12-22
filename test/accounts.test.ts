@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Accounts } from '../src/accounts.js';
+import { Accounts, type AccountState } from '../src/accounts.js';
+import { providerView, type Sent } from '../src/providerview.js';
+import { renderWalk, runWalk } from '../src/walk.js';
 import { DEFAULT_RPC_URL, TESTNET_TOKENS } from '../src/config.js';
 import { emptyMeter } from '../src/meter.js';
 import { nextGap, RefreshClocks } from '../src/refresh.js';
@@ -8,7 +10,7 @@ import { RoutePool } from '../src/routepool.js';
 import { fakeRpc } from './fake-rpc.js';
 
 /** Records what each route carried, as the provider behind its exit would see it. */
-const routes = (o: { fail?: (n: number) => boolean; setupFails?: number } = {}) => {
+const routes = (o: { fail?: (n: number) => boolean; setupFails?: number; exits?: string[] } = {}) => {
   const all: Array<{ n: number; open: boolean; bodies: string[] }> = [];
   let setupFails = o.setupFails ?? 0;
   const open: OpenRoute = async () => {
@@ -17,7 +19,8 @@ const routes = (o: { fail?: (n: number) => boolean; setupFails?: number } = {}) 
     all.push(me);
     const rpc = fakeRpc();
     return {
-      setupMs: 1, meter: emptyMeter,
+      setupMs: 1, exit: o.exits ? o.exits[me.n] : `exit${me.n}`,
+      meter: () => ({ ...emptyMeter(), sent: 10 * me.bodies.length, received: me.bodies.length }),
       close: async () => { me.open = false; },
       fetch: async (u, i) => {
         if (!me.open) throw new Error('route closed');
@@ -74,6 +77,79 @@ describe('route pool', () => {
   });
 });
 
+describe('exits and data', () => {
+  it('draws another exit when one was used by a different account, even after that route closed', async () => {
+    const r = routes({ exits: ['X', 'X', 'Y', 'X'] });
+    const p = new RoutePool(r.open, {});
+    await p.fetchFor('a')('https://x', call);
+    await p.close('a');
+    await p.fetchFor('b')('https://x', call);
+    expect(r.all.map((x) => [x.open, x.bodies.length])).toEqual([[false, 1], [false, 0], [true, 1]]);
+    await p.close('a');
+    await p.fetchFor('a')('https://x', call); // its own old exit is fine
+    expect(r.all[3].bodies).toHaveLength(1);
+  });
+
+  it('fails rather than share when every exit offered is taken', async () => {
+    const r = routes({ exits: Array(9).fill('X') });
+    const p = new RoutePool(r.open, {});
+    await p.fetchFor('a')('https://x', call);
+    await expect(p.fetchFor('b')('https://x', call)).rejects.toThrow(/already used/);
+    expect(r.live()).toBe(1);
+  });
+
+  it('counts data over open and closed routes, once each', async () => {
+    const p = new RoutePool(routes().open, {});
+    await p.fetchFor('a')('https://x', call);
+    await p.fetchFor('b')('https://x', call);
+    await p.close('a');
+    expect(p.usage()).toEqual({ sent: 20, received: 2 });
+    await p.closeAll();
+    expect(p.usage()).toEqual({ sent: 20, received: 2 });
+  });
+});
+
+describe('the walk through every account', () => {
+  const walk = async (exits?: string[]) => {
+    const r = routes({ exits });
+    const sent: Sent[] = [], errors: string[] = [];
+    let listener: (a: string, s: AccountState) => void = () => {};
+    const accounts = new Accounts({
+      rpcUrl: DEFAULT_RPC_URL, openRoute: r.open, clock: { meanMs: 9_000, minMs: 4_000 },
+      pool: { onCall: (c) => sent.push({ t: Date.now(), exit: c.exit, body: c.body }) },
+      onState: (a, s) => listener(a, s), onError: (_a, e) => errors.push(String(e)),
+    });
+    for (let i = 0; i < 4; i++) accounts.add();
+    const run = runWalk({ accounts, sent, errors, openRoute: r.open, say: () => {}, onState: (f) => { listener = f; }, now: () => Date.now() });
+    await vi.advanceTimersByTimeAsync(400_000);
+    return { r, result: await run };
+  };
+
+  it('passes when no exit saw two accounts, and leaves nothing open', async () => {
+    const { r, result } = await walk();
+    expect(result.why).toEqual([]);
+    expect(result.steps.map((s) => s.refreshes > 0)).toEqual([true, true, true, true, true]);
+    expect(result.visitors.every((v) => v.addresses.length === 1 && v.ids.join() === '1')).toBe(true);
+    expect(result.costs.map((c) => c.works)).toEqual([true, true, true]);
+    expect(r.live()).toBe(0);
+    const md = renderWalk(result, 'test');
+    expect(md).toContain('**PASS.**');
+    for (const s of result.steps) expect(md).not.toContain(s.account); // only shortened addresses are printed
+  });
+
+  it('does not pass when the exits cannot be named', async () => {
+    const { result } = await walk([]);
+    expect(result.pass).toBe(false);
+    expect(result.why.join()).toContain('cannot vouch');
+  });
+
+  it('spots two accounts behind one exit', () => {
+    const [a, b] = ['0x' + 'a'.repeat(40), '0x' + 'b'.repeat(40)];
+    const v = providerView([a, b].map((x) => ({ t: 0, exit: 'X', body: JSON.stringify({ id: 1, params: [x] }) })), [a, b]);
+    expect(v).toMatchObject([{ exit: 'X', addresses: [a, b], calls: 2, ids: [1] }]);
+  });
+});
+
 describe('refresh clocks', () => {
   it('draws gaps with the right average and floor', () => {
     const xs = Array.from({ length: 20_000 }, () => nextGap({ meanMs: 45_000, minMs: 8_000 }));
@@ -118,6 +194,16 @@ describe('several accounts', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(r.all).toHaveLength(1);
     expect(new Set(seen)).toEqual(new Set([a]));
+  });
+
+  it('goes quiet when paused, lets the route close, and loads again on resume', async () => {
+    const { r, w, a, seen } = setup();
+    w.show(a); await vi.advanceTimersByTimeAsync(1_500);
+    w.pause(); await vi.advanceTimersByTimeAsync(61_000);
+    const n = seen.length;
+    expect(r.live()).toBe(0);
+    w.resume(); await vi.advanceTimersByTimeAsync(500);
+    expect([r.live(), seen.length]).toEqual([1, n + 1]);
   });
 
   it('closes everything on lock', async () => {

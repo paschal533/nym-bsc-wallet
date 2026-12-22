@@ -7,15 +7,13 @@
  * BSC testnet reads only. No key is made and nothing is sent. Your own IP is read once, directly,
  * to check that no exit shows it. It is compared in memory and never printed or saved.
  */
-import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
-import { fileURLToPath } from 'node:url';
 import { IP_ECHO_URLS } from '../src/config.js';
 import { parseIp } from '../src/ipcheck.js';
-import { servePage } from '../src/localserver.js';
 import { openRouteOn, type OpenRoute } from '../src/route.js';
 import { renderRouteTest, runRouteTest, type RouteTestResult } from '../src/routetest.js';
+import { openPage } from './open-page.js';
 
 const inNode = process.argv.includes('--node');
 
@@ -49,16 +47,8 @@ if (inNode) {
   const result = await runRouteTest({ openRoute, say: console.log, memoryMB: async () => process.memoryUsage().rss / 1e6 });
   await finish(result, { where: `Node ${process.version} on ${process.platform}`, directIp });
 } else {
-  const root = fileURLToPath(new URL('../dist', import.meta.url));
-  const { url } = await servePage(root, (path, body) => {
-    if (path === '/say') console.log((body as { line: string }).line);
-    if (path === '/done') {
-      const b = body as { result?: RouteTestResult; error?: string; hidden: boolean; directBlocked: boolean; agent: string };
-      if (b.result) void finish(b.result, { where: `${b.agent} on ${process.platform}`, directIp, hidden: b.hidden, directBlocked: b.directBlocked });
-      else { console.error(`The page stopped: ${b.error}`); process.exit(1); }
-    }
+  await openPage<{ result?: RouteTestResult; hidden: boolean; directBlocked: boolean; agent: string }>('routes.html', (b) => {
+    if (b.result) void finish(b.result, { where: `${b.agent} on ${process.platform}`, directIp, hidden: b.hidden, directBlocked: b.directBlocked });
+    else { console.error(`The page stopped: ${b.error}`); process.exit(1); }
   });
-  console.log(`Opening ${url}\nIf no tab opens, paste that address into Chrome or Edge. Keep the tab in front.\n`);
-  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
-  if (process.env.NO_OPEN !== '1') spawn(cmd as string, args as string[], { stdio: 'ignore' }).on('error', () => {});
 }

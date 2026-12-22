@@ -8,6 +8,8 @@ import type { FetchFn } from './transport.js';
  */
 export interface Route {
   readonly setupMs: number;
+  /** Key of the exit node, when the SDK's log gave it. */
+  readonly exit?: string;
   readonly fetch: FetchFn;
   meter(): Meter;
   close(): Promise<void>;
@@ -16,6 +18,8 @@ export interface Route {
 export interface RouteOptions {
   /** Nym's cover traffic. On by default, as in the SDK. Costs upload even when idle. */
   coverTraffic?: boolean;
+  /** The steady stream of real or dummy packets. Off saves the most data and hides the least. */
+  steadyStream?: boolean;
   /** Pin one exit (a Nym address). Left out, the SDK picks one at random, weighted by performance. */
   exit?: string;
   setupTimeoutMs?: number;
@@ -28,7 +32,7 @@ export type OpenRoute = (opts?: RouteOptions) => Promise<Route>;
 export interface WireRequest { url: string; method: string; headers: Array<[string, string]>; body?: string }
 export interface WireResponse { status: number; statusText: string; headers: Array<[string, string]>; body: ArrayBuffer | Uint8Array }
 export type ToWorker =
-  | { id: number; do: 'setup'; clientId: string; coverTraffic: boolean; exit?: string }
+  | { id: number; do: 'setup'; clientId: string; coverTraffic: boolean; steadyStream: boolean; exit?: string }
   | { id: number; do: 'fetch'; req: WireRequest }
   | { id: number; do: 'disconnect' };
 export type FromWorker = { id: number; ok: unknown } | { id: number; error: string } | { meter: Meter };
@@ -55,6 +59,7 @@ export const serveRoute = (port: Pick<Port, 'post' | 'onMessage'>, mix: MixModul
         return mix.setupMixTunnel({
           clientId: m.clientId,
           disableCoverTraffic: !m.coverTraffic,
+          disablePoissonTraffic: !m.steadyStream,
           connectTimeoutMs: 60_000,
           ...(m.exit ? { preferredIpr: m.exit } : {}),
         });
@@ -136,7 +141,7 @@ export const openRouteOn = async (spawn: (clientId: string) => Port, opts: Route
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      ask({ do: 'setup', clientId, coverTraffic: opts.coverTraffic ?? true, exit: opts.exit }),
+      ask({ do: 'setup', clientId, coverTraffic: opts.coverTraffic ?? true, steadyStream: opts.steadyStream ?? true, exit: opts.exit }),
       new Promise((_, no) => { timer = setTimeout(() => no(new Error(`no tunnel after ${Math.round(limit / 1000)} s`)), limit); }),
     ]);
   } catch (e) {
@@ -151,8 +156,13 @@ export const openRouteOn = async (spawn: (clientId: string) => Port, opts: Route
     clearTimeout(timer);
   }
 
+  const setupMs = performance.now() - t0;
+  // The exit's name comes by another path than the reply above and can be a moment behind it.
+  for (let i = 0; i < 7 && !meter.exit; i++) await new Promise((r) => setTimeout(r, 100));
+
   return {
-    setupMs: performance.now() - t0,
+    setupMs,
+    exit: meter.exit,
     fetch: async (input, init) => {
       const req = await toWire(input, init);
       const r = (await ask({ do: 'fetch', req }, init?.signal)) as WireResponse;

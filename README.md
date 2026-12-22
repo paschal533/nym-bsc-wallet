@@ -1,6 +1,6 @@
-# Nym BSC wallet spike
+# Nym BSC wallet
 
-First spike for the BNB Privacy Hackathon (Nym track). A BSC testnet wallet core whose only network path is Nym's `mixFetch`, plus the first pieces of the leak checks and the routing report.
+Work in progress for the BNB Privacy Hackathon (Nym track). A BSC testnet wallet core whose only network path is Nym's `mixFetch`, plus the first pieces of the leak checks and the routing report.
 
 BSC testnet (chain id 97) only. Mainnet is refused. Each run makes a fresh throwaway key in memory, and nothing is ever sent on chain.
 
@@ -27,9 +27,11 @@ npm test             # offline tests, no network
 npm run typecheck
 npm run live         # real tunnel, BSC testnet reads, IP check, leak guard; writes report/spike-report.md
 npm run live:cover   # the same with Nym's cover traffic on
-npm run dev:web      # browser page on the mixnet
+npm run dev:web      # wallet page with live reload, for working on it
 npm run routes       # can several routes run at once in one browser page? opens a local page
 npm run routes:node  # the same test without a browser
+npm run accounts     # opens the wallet page and goes through its four accounts by itself
+npm run wallet       # the same page, by hand
 npm run linkability  # how well could a provider link the accounts? offline model
 ```
 
@@ -45,21 +47,32 @@ The Nym SDK keeps one tunnel per module and picks one exit for it. [Nym's threat
 
 `src/accounts.ts` holds the accounts. Each has its own viem client, on its own route from `src/routepool.ts`. Routes open on first use, close when idle, and are replaced when an exit goes silent. A call never borrows another account's route and never goes direct. Only the account on screen refreshes, at random gaps from `src/refresh.ts`.
 
-`npm run linkability` shows why. It plays an RPC provider that guesses which accounts belong together, using shared IPs, arrival times, sessions and request ids. The table gives its best guess rate with 40 people of 4 accounts each, all using the same kind of wallet:
+`npm run linkability` shows why. It plays an RPC provider that guesses which accounts belong together, using shared IPs, arrival times, sessions, handovers and request ids. The table gives its best guess rate with 40 people of 4 accounts each, all using the same kind of wallet:
 
 | Wallet | Open all hour | Open 10 minutes |
 |---|---|---|
 | One Nym tunnel for the wallet | 100% | 100% |
 | One route per account, refreshed together | 100% | 100% |
 | One route per account, own clocks, viem's request ids | 100% | 100% |
-| One route per account, own clocks, same id for all | 1.8% | 60% |
-| Same, but only the account on screen refreshes | 22% | 25% |
+| One route per account, own clocks, same id for all | 2.3% | 60% |
+| Same, but only the account on screen refreshes | 35% | 25% |
 
 Pure chance is 1.9%. This is a model with guessed crowd and usage figures, not a measurement of Nym. It tries each kind of evidence on its own, so a provider that combines them could do better.
 
+### Data use
+
+An open route sends and receives even when nobody uses it. In a run on a Windows laptop on December 22, 2026, one route used about 230 KB/s in both directions together, and four used about 930 KB/s, or 3.3 GB an hour. So the wallet keeps routes open only when it needs them:
+
+- a route opens when its account is first shown, and closes 60 s after its last call
+- refreshing stops when the tab is hidden, or after 5 minutes without a click or key press
+
+This has a price. A new route takes 11 to 13 s, so the first balance is slow. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
+
+`npm run accounts` opens the wallet page, shows each account in turn, and checks that no exit saw two of them. It then measures an idle route under three of Nym's traffic settings. The result goes to the terminal and to `report/accounts.md`. `npm run wallet` opens the same page to click through.
+
 ## Cover traffic
 
-`npm run live` and the browser page turn Nym's cover traffic **off**, which makes them faster and weaker: someone watching both ends of the mixnet can match timing more easily. The report states the setting. `npm run live:cover` and `npm run routes` use Nym's default, which is on.
+The wallet page uses Nym's default, which is on. `npm run live` turns it **off**, which is faster and weaker: someone watching both ends of the mixnet can match timing more easily. The report states the setting. `npm run live:cover` leaves it on.
 
 ## Clearnet exceptions
 
@@ -68,5 +81,5 @@ The tunnel needs two kinds of clearnet link before it exists: the nym-api (`vali
 ## Known limits
 
 - The CSP allows any `wss:` host because the gateway is picked at run time. Pinning `preferredGateway` will let the CSP name one host.
-- The browser bundle is about 18.6 MB (6.6 MB gzipped), almost all of it the inlined WASM.
+- The page's route worker is about 18.5 MB, almost all of it the inlined WASM.
 - The leak guard sees new sockets only. A container firewall check is planned for reused sockets, bare DNS queries and child processes.
