@@ -30,6 +30,44 @@ describe('Node leak guard', () => {
     expect(g.leaks().map((l) => l.host)).toContain('127.0.0.1');
   });
 
+  /** Connects, swallows the outcome and waits for it. */
+  const attempt = (p: number, host: string) => new Promise<void>((res) => {
+    const s = connect(p, host);
+    s.on('error', () => res());
+    s.on('connect', () => { s.destroy(); res(); });
+  });
+
+  it('flags a direct connection to a bare IP that is refused', async () => {
+    const g = new LeakGuard(['validator.nymtech.net']).start();
+    await attempt(1, '127.0.0.1');
+    g.stop();
+    expect(g.leaks()).toEqual([{ source: 'net', host: '127.0.0.1', port: 1, allowed: false, failed: 'ECONNREFUSED' }]);
+  });
+
+  it('flags a direct connection while it is still hanging, before any answer', async () => {
+    const g = new LeakGuard([]).start();
+    const s = connect(443, '192.0.2.1'); // TEST-NET, never answers
+    s.on('error', () => {});
+    await new Promise((r) => setImmediate(r));
+    expect(g.leaks().map((l) => `${l.host}:${l.port}`)).toEqual(['192.0.2.1:443']);
+    s.destroy();
+    g.stop();
+  });
+
+  it('flags a host whose name does not resolve', async () => {
+    const g = new LeakGuard([]).start();
+    await attempt(443, 'leak.invalid');
+    g.stop();
+    expect(g.leaks().map((l) => l.host)).toEqual(['leak.invalid']);
+  });
+
+  it('does not take a local pipe for a network leak', async () => {
+    const g = new LeakGuard([]).start();
+    await new Promise<void>((res) => connect(process.platform === 'win32' ? '\\\\.\\pipe\\nope' : '/tmp/nope.sock').on('error', () => res()));
+    g.stop();
+    expect(g.seen).toEqual([]);
+  });
+
   it('flags a direct fetch, seen through undici', async () => {
     const g = new LeakGuard(['validator.nymtech.net']).start();
     await (await fetch(`http://localhost:${port}/`)).text();

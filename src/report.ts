@@ -6,6 +6,8 @@ export interface ReportInput {
   app: string;
   node: string;
   tunnelReadyMs?: number;
+  /** Nym's cover traffic setting for this run. Off is faster and weaker, so the report always says which. */
+  coverTraffic: boolean;
   flows: FlowLog;
   ip?: IpCheckResult;
   leaks?: SocketSeen[];
@@ -18,7 +20,8 @@ const ms = (n?: number) => (n === undefined ? 'n/a' : `${Math.round(n)} ms`);
 /** First cut of the routing report, built only from what the run recorded. */
 export const renderReport = (r: ReportInput): string => {
   const lines: string[] = [];
-  lines.push(`# Routing report (spike)`, '', `- App: ${r.app}`, `- Node: ${r.node}`, `- Chain id: ${r.chainId ?? 'n/a'}`, `- Tunnel ready: ${ms(r.tunnelReadyMs)}`, '');
+  lines.push(`# Routing report (spike)`, '', `- App: ${r.app}`, `- Node: ${r.node}`, `- Chain id: ${r.chainId ?? 'n/a'}`, `- Tunnel ready: ${ms(r.tunnelReadyMs)}`,
+    `- Cover traffic: ${r.coverTraffic ? 'on (Nym default)' : 'OFF. Someone watching both ends of the mixnet can match timing more easily, and the times below are faster than with it on.'}`, '');
   lines.push('## Flows', '', '| Flow | Route | Host | Calls | OK | Median |', '|---|---|---|---|---|---|');
   const groups = new Map<string, typeof r.flows.flows>();
   for (const f of r.flows.flows) {
@@ -38,7 +41,7 @@ export const renderReport = (r: ReportInput): string => {
   }
   if (r.leaks) {
     lines.push('## Bypass check (Node diagnostics channels)', '', `Sockets seen: ${r.socketsSeen ?? 0}. Outside the allowlist: ${r.leaks.length}.`, '');
-    for (const l of r.leaks) lines.push(`- LEAK ${l.source} ${l.host}${l.port ? `:${l.port}` : ''}`);
+    for (const l of r.leaks) lines.push(`- LEAK ${l.source} ${l.host}${l.port ? `:${l.port}` : ''}${l.failed ? ` (attempt failed: ${l.failed})` : ''}`);
     lines.push('');
   }
   return lines.join('\n');

@@ -15,7 +15,7 @@ describe('report and tunnel', () => {
     log.add({ label: 'bsc-rpc', via: 'mixnet', host: 'rpc.test', method: 'POST', rpc: ['eth_blockNumber'], ok: true, ms: 900 });
     log.add({ label: 'bsc-rpc', via: 'mixnet', host: 'rpc.test', method: 'POST', rpc: ['eth_blockNumber'], ok: true, ms: 1100 });
     const md = renderReport({
-      app: 'spike', node: 'v22', tunnelReadyMs: 8000, flows: log, chainId: 97,
+      app: 'spike', node: 'v22', tunnelReadyMs: 8000, coverTraffic: false, flows: log, chainId: 97,
       ip: { mixnet: [{ url: 'u', ip: '198.51.100.9' }], direct: [{ url: 'u', ip: '203.0.113.7' }], verdict: 'PASS', reason: 'differs' },
       leaks: [{ source: 'net', host: 'evil.test', port: 443, allowed: false }], socketsSeen: 4,
     });
@@ -23,6 +23,7 @@ describe('report and tunnel', () => {
     expect(md).toContain('Verdict: **PASS**');
     expect(md).toContain('LEAK net evil.test:443');
     expect(md).toContain('Tunnel ready: 8000 ms');
+    expect(md).toContain('Cover traffic: OFF');
   });
 
   it('times tunnel setup through an injected loader', async () => {

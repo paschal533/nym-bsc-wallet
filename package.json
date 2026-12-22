@@ -23,6 +23,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "live": "tsx scripts/live-node.ts",
     "build:web": "vite build",
-    "dev:web": "vite"
+    "dev:web": "vite",
+    "live:cover": "tsx scripts/live-node.ts --cover",
+    "routes": "vite build && tsx scripts/routes.ts",
+    "routes:node": "tsx scripts/routes.ts --node"
   }
 }

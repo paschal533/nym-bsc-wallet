@@ -2,8 +2,10 @@
  * Live spike run. Needs a machine that can reach the Nym network, which many cloud
  * hosts cannot. BSC testnet only, a fresh throwaway key, nothing is sent.
  *
- *   npm run live            # tunnel + reads + IP check + leak guard, writes report/spike-report.md
- *   npm run live -- --no-direct   # skip the direct IP read
+ *   npm run live         # tunnel + reads + IP check + leak guard, writes report/spike-report.md
+ *   npm run live:cover   # the same with Nym's cover traffic on: slower, and harder to time
+ *
+ * Set NO_DIRECT=1 to skip the direct IP read.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { DEFAULT_RPC_URL, IP_ECHO_URLS, NYM_BOOTSTRAP_HOSTS, TESTNET_TOKENS } from '../src/config.js';
@@ -15,7 +17,8 @@ import { instrumentFetch } from '../src/transport.js';
 import { startTunnel } from '../src/tunnel.js';
 import { createWalletCore } from '../src/wallet.js';
 
-const noDirect = process.argv.includes('--no-direct');
+const noDirect = process.env.NO_DIRECT === '1' || process.argv.includes('--no-direct');
+const coverTraffic = process.argv.includes('--cover');
 const rpcUrl = process.env.BSC_TESTNET_RPC ?? DEFAULT_RPC_URL;
 
 // Start the guard before anything touches the network. Direct IP reads are allowed on purpose.
@@ -26,7 +29,7 @@ let chainId: number | undefined;
 let readyMs: number | undefined;
 let ip;
 try {
-  const { mod, readyMs: r } = await startTunnel(undefined, { disableCoverTraffic: true });
+  const { mod, readyMs: r } = await startTunnel(undefined, { disableCoverTraffic: !coverTraffic });
   readyMs = r;
   console.log(`tunnel ready in ${Math.round(r)} ms, entry gateway ${[...guard.learned].join(', ') || 'unknown'}`);
 
@@ -61,6 +64,7 @@ const md = renderReport({
   app: 'nym-bsc-wallet-spike 0.1.0',
   node: process.version,
   tunnelReadyMs: readyMs,
+  coverTraffic,
   flows: log,
   ip: ip ? redact(ip) : undefined,
   leaks,

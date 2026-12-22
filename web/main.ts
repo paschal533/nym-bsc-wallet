@@ -21,7 +21,7 @@ document.getElementById('leak')!.addEventListener('click', () => {
 
 const t0 = performance.now();
 const mixFetch = await createMixFetch({ disableCoverTraffic: true });
-status.textContent = `Tunnel ready in ${Math.round(performance.now() - t0)} ms`;
+status.textContent = `Tunnel ready in ${Math.round(performance.now() - t0)} ms, cover traffic off`;
 const wallet = createWalletCore({ rpcUrl: DEFAULT_RPC_URL, fetchFn: instrumentFetch(mixFetch, log, 'mixnet', 'bsc-rpc') });
 print(`fresh address ${wallet.account.address}`);
 print(`chain id ${await wallet.checkChain()}`);
