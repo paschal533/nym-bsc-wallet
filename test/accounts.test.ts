@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Accounts } from '../src/accounts.js';
+import { DEFAULT_RPC_URL, TESTNET_TOKENS } from '../src/config.js';
+import { emptyMeter } from '../src/meter.js';
+import { nextGap, RefreshClocks } from '../src/refresh.js';
+import type { OpenRoute } from '../src/route.js';
+import { RoutePool } from '../src/routepool.js';
+import { fakeRpc } from './fake-rpc.js';
+
+/** Records what each route carried, as the provider behind its exit would see it. */
+const routes = (o: { fail?: (n: number) => boolean; setupFails?: number } = {}) => {
+  const all: Array<{ n: number; open: boolean; bodies: string[] }> = [];
+  let setupFails = o.setupFails ?? 0;
+  const open: OpenRoute = async () => {
+    if (setupFails-- > 0) throw new Error('no tunnel');
+    const me = { n: all.length, open: true, bodies: [] as string[] };
+    all.push(me);
+    const rpc = fakeRpc();
+    return {
+      setupMs: 1, meter: emptyMeter,
+      close: async () => { me.open = false; },
+      fetch: async (u, i) => {
+        if (!me.open) throw new Error('route closed');
+        me.bodies.push(String(i?.body));
+        if (o.fail?.(me.n)) throw new Error('exit silent');
+        return rpc.fetchFn(u, i);
+      },
+    };
+  };
+  return { all, open, live: () => all.filter((r) => r.open).length };
+};
+const call = { method: 'POST', body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' };
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe('route pool', () => {
+  it('opens a route on first use, keeps it for that account only, and closes it when idle', async () => {
+    const r = routes();
+    const p = new RoutePool(r.open, { idleMs: 1000 });
+    expect(r.all).toHaveLength(0);
+    await Promise.all([p.fetchFor('a')('https://x', call), p.fetchFor('a')('https://x', call), p.fetchFor('b')('https://x', call)]);
+    expect(r.all.map((x) => x.bodies.length)).toEqual([2, 1]);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect([r.live(), p.openAccounts()]).toEqual([0, []]);
+  });
+
+  it('closes the longest-rested route when full, and never opens more than allowed', async () => {
+    const r = routes();
+    const p = new RoutePool(r.open, { maxOpen: 2 });
+    for (const a of ['a', 'b', 'a', 'c']) await p.fetchFor(a)('https://x', call);
+    expect(p.openAccounts()).toEqual(['a', 'c']);
+    await Promise.all(['a', 'b', 'c', 'd', 'e'].map((a) => p.fetchFor(a)('https://x', call)));
+    expect(r.live()).toBeLessThanOrEqual(2);
+  });
+
+  it('gives up a silent exit and opens a new route, never going direct', async () => {
+    const direct = vi.spyOn(globalThis, 'fetch');
+    const r = routes({ fail: (n) => n === 0 });
+    const p = new RoutePool(r.open, { maxFailures: 2 });
+    const f = p.fetchFor('a');
+    await expect(f('https://x', call)).rejects.toThrow('exit silent');
+    await expect(f('https://x', call)).rejects.toThrow('exit silent');
+    expect((await f('https://x', call)).status).toBe(200);
+    expect(r.all.map((x) => x.open)).toEqual([false, true]);
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it('frees the place of a setup that failed', async () => {
+    const r = routes({ setupFails: 1 });
+    const p = new RoutePool(r.open, { maxOpen: 1 });
+    await expect(p.fetchFor('a')('https://x', call)).rejects.toThrow('no tunnel');
+    expect((await p.fetchFor('b')('https://x', call)).status).toBe(200);
+  });
+});
+
+describe('refresh clocks', () => {
+  it('draws gaps with the right average and floor', () => {
+    const xs = Array.from({ length: 20_000 }, () => nextGap({ meanMs: 45_000, minMs: 8_000 }));
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(8_000);
+    expect(xs.reduce((a, b) => a + b) / xs.length / 45_000).toBeCloseTo(1, 1);
+  });
+
+  it('keeps going after a failed refresh and stops when told', async () => {
+    let n = 0;
+    const c = new RefreshClocks(async () => { n++; throw new Error('offline'); }, { meanMs: 100, minMs: 100 });
+    c.start('a', true);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(n).toBe(4);
+    c.stop('a');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(n).toBe(4);
+  });
+});
+
+describe('several accounts', () => {
+  const setup = () => {
+    const r = routes();
+    const seen: string[] = [];
+    const w = new Accounts({ rpcUrl: DEFAULT_RPC_URL, openRoute: r.open, tokens: [TESTNET_TOKENS.WBNB], clock: { meanMs: 1000, minMs: 1000 }, onState: (a) => seen.push(a) });
+    return { r, w, seen, a: w.add(), b: w.add(), c: w.add() };
+  };
+
+  it('never lets one route carry two addresses, and sends the same id everywhere', async () => {
+    const { r, w, a, b, seen } = setup();
+    w.show(a); await vi.advanceTimersByTimeAsync(2_500);
+    w.show(b); await vi.advanceTimersByTimeAsync(2_500);
+    expect(new Set(seen)).toEqual(new Set([a, b]));
+    const who = r.all.map((x) => w.list.filter((adr) => x.bodies.join().toLowerCase().includes(adr.slice(2).toLowerCase())));
+    expect(who).toEqual([[a], [b]]);
+    expect(new Set(r.all.flatMap((x) => x.bodies.map((s) => JSON.parse(s).id)))).toEqual(new Set([1]));
+  });
+
+  it('refreshes only the account on screen, and touches no other one', async () => {
+    const { r, w, a, seen } = setup();
+    expect(r.all).toHaveLength(0);
+    w.show(a);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(r.all).toHaveLength(1);
+    expect(new Set(seen)).toEqual(new Set([a]));
+  });
+
+  it('closes everything on lock', async () => {
+    const { r, w, a, seen } = setup();
+    w.show(a); await vi.advanceTimersByTimeAsync(1_500);
+    await w.lock();
+    const n = seen.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([r.live(), seen.length]).toEqual([0, n]);
+    const call = expect(w.core(a).blockNumber()).rejects.toThrow(/locked/);
+    await vi.advanceTimersByTimeAsync(5_000); // viem waits before its one retry
+    await call;
+  });
+});

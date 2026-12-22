@@ -30,6 +30,7 @@ npm run live:cover   # the same with Nym's cover traffic on
 npm run dev:web      # browser page on the mixnet
 npm run routes       # can several routes run at once in one browser page? opens a local page
 npm run routes:node  # the same test without a browser
+npm run linkability  # how well could a provider link the accounts? offline model
 ```
 
 `BSC_TESTNET_RPC` overrides the RPC URL. It must be the final `https://` URL, because mix-fetch turns a redirected POST into a GET.
@@ -39,6 +40,22 @@ npm run routes:node  # the same test without a browser
 `npm run routes` opens one route, then four at the same moment, each with its own Nym client. It steps down to three and two if four fail. For each round it records setup time, exit IP, read times, upload, and memory where the browser can tell. The limits for a pass are fixed in `src/routetest.ts` and printed with the result. The result goes to the terminal and to `report/routes.md`.
 
 The Nym SDK keeps one tunnel per module and picks one exit for it. [Nym's threat model](https://nym.com/docs/network/threat-model/choose-config) says what that leaves open: the server cannot see your IP, but it can still group your requests. A route per account is meant to make that grouping harder. Veil already gives each account its own Tor route on Ethereum, and [Umbra](https://github.com/Jfash-cmd/umbra) runs one Nym client per wallet in Node. It does not make accounts unlinkable, since a transfer between two of them links them on chain.
+
+## Several accounts
+
+`src/accounts.ts` holds the accounts. Each has its own viem client, on its own route from `src/routepool.ts`. Routes open on first use, close when idle, and are replaced when an exit goes silent. A call never borrows another account's route and never goes direct. Only the account on screen refreshes, at random gaps from `src/refresh.ts`.
+
+`npm run linkability` shows why. It plays an RPC provider that guesses which accounts belong together, using shared IPs, arrival times, sessions and request ids. The table gives its best guess rate with 40 people of 4 accounts each, all using the same kind of wallet:
+
+| Wallet | Open all hour | Open 10 minutes |
+|---|---|---|
+| One Nym tunnel for the wallet | 100% | 100% |
+| One route per account, refreshed together | 100% | 100% |
+| One route per account, own clocks, viem's request ids | 100% | 100% |
+| One route per account, own clocks, same id for all | 1.8% | 60% |
+| Same, but only the account on screen refreshes | 22% | 25% |
+
+Pure chance is 1.9%. This is a model with guessed crowd and usage figures, not a measurement of Nym. It tries each kind of evidence on its own, so a provider that combines them could do better.
 
 ## Cover traffic
 

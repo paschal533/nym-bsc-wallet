@@ -25,6 +25,7 @@
     "build:web": "vite build",
     "dev:web": "vite",
     "live:cover": "tsx scripts/live-node.ts --cover",
+    "linkability": "tsx scripts/linkability.ts",
     "routes": "vite build && tsx scripts/routes.ts",
     "routes:node": "tsx scripts/routes.ts --node"
   }
