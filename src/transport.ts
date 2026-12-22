@@ -43,9 +43,9 @@ export const instrumentFetch = (fetchFn: FetchFn, log: FlowLog, via: Via, label 
  * A batch only ever holds calls of one client, so of one account.
  * viem's default 10 s timeout is too short for the first call after tunnel setup.
  */
-export const mixnetTransport = (rpcUrl: string, fetchFn: FetchFn, timeoutMs = 60_000): HttpTransport => {
+export const mixnetTransport = (rpcUrl: string, fetchFn: FetchFn, timeoutMs = 60_000, retryCount = 1): HttpTransport => {
   if (!rpcUrl.startsWith('https://')) {
     throw new Error('RPC URL must be https:// so the exit gateway cannot read it');
   }
-  return http(rpcUrl, { fetchFn: blindRpcIds(fetchFn) as typeof fetch, timeout: timeoutMs, retryCount: 1, batch: true });
+  return http(rpcUrl, { fetchFn: blindRpcIds(fetchFn) as typeof fetch, timeout: timeoutMs, retryCount, batch: true });
 };

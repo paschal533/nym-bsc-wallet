@@ -8,7 +8,7 @@ BSC testnet (chain id 97) only. Mainnet is refused. Each run makes a fresh throw
 
 - `src/wallet.ts` builds a viem client on a custom transport that calls `mixFetch`. It reads chain id, block number, tBNB balance, a BEP-20 `balanceOf`, gas price and nonce, and signs a BEP-20 transfer offline.
 - `src/transport.ts` times every call and logs its route (mixnet or direct) and JSON-RPC method, so the report is filled from what really happened.
-- `src/rpcid.ts` hides viem's request counter. viem numbers requests from one counter per page, so two accounts on two exits still send ids that fit together. Every request now carries the same id. [Veil](https://github.com/Aman035/veil) does the same for Tor.
+- `src/rpcid.ts` hides viem's request counter. viem numbers requests from one counter per page, so two accounts on two exits still send ids that fit together. Every request now carries id 1, and every batch counts from 1. [Veil](https://github.com/Aman035/veil) does the same for Tor.
 - `src/leakguard.ts` is the Node bypass check. It watches the `net.client.socket`, `udp.socket` and `undici:client:beforeConnect` diagnostics channels from before the tunnel starts and flags any connection attempt to a host outside the allowlist, including one that is refused or hangs.
 - `src/route.ts` opens one Nym client in its own worker. Each route has its own identity, entry gateway and exit.
 - `src/routetest.ts` tests how many routes can run at once (see below).
@@ -31,6 +31,7 @@ npm run dev:web      # wallet page with live reload, for working on it
 npm run routes       # can several routes run at once in one browser page? opens a local page
 npm run routes:node  # the same test without a browser
 npm run accounts     # opens the wallet page and goes through its four accounts by itself
+npm run accounts:costs # the same, and measures idle routes
 npm run wallet       # the same page, by hand
 npm run linkability  # how well could a provider link the accounts? offline model
 ```
@@ -45,7 +46,7 @@ The Nym SDK keeps one tunnel per module and picks one exit for it. [Nym's threat
 
 ## Several accounts
 
-`src/accounts.ts` holds the accounts. Each has its own viem client, on its own route from `src/routepool.ts`. Routes open on first use, close when idle, and are replaced when an exit goes silent. A call never borrows another account's route and never goes direct. Only the account on screen refreshes, at random gaps from `src/refresh.ts`.
+`src/accounts.ts` holds the accounts. Each has its own viem client, on its own route from `src/routepool.ts`. Routes open on first use and close when idle. Some exits accept a tunnel and then answer nothing, so after 15 s without an answer the wallet says the route is slow, opens a second one beside it, sends the same call there, and keeps whichever answers first. The provider can then see one account at two exits, which says nothing about the other accounts. An exit that served one account is never given to another. A call never borrows another account's route and never goes direct. Only the account on screen refreshes, at random gaps from `src/refresh.ts`. Every refresh is the same batch of four calls, so its shape does not tell a returning account from a new one. The address inside it still does.
 
 `npm run linkability` shows why. It plays an RPC provider that guesses which accounts belong together, using shared IPs, arrival times, sessions, handovers and request ids. The table gives its best guess rate with 40 people of 4 accounts each, all using the same kind of wallet:
 
@@ -66,33 +67,40 @@ An open route sends and receives even when nobody uses it. In a run on a Windows
 - a route opens when its account is first shown, and closes 60 s after its last call
 - refreshing stops when the tab is hidden, or after 5 minutes without a click or key press
 
-This has a price. In the live run below, a newly shown account took 22 to 31 s to show its first balance. The tunnel itself took 11 to 13 s in the route test. The rest is most likely the first name lookup and TLS handshake over the mixnet, then four RPC calls made one after another. They now go out as one batch, and `npm run accounts` times the route and the balance separately, but that version has not run live yet. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
+This has a price. A newly shown account waits for its tunnel, then for a name lookup, a TLS handshake and the first answer, all over the mixnet. In the live runs below that took 20 to 31 s when nothing went wrong. One account going quiet as another appears is itself a hint, and it is the provider's best clue in the last row above. Your internet provider and the entry gateways can also see when routes open and close. Keeping all four open all the time would hide those moments and cost the 3.3 GB an hour.
 
-### Live run
+### Live runs
 
-`npm run accounts` opens the wallet page, shows each account in turn, and checks that no exit saw two of them. It then measures an idle route under three of Nym's traffic settings. The result goes to the terminal and to `report/accounts.md`. `npm run wallet` opens the same page to click through.
+`npm run accounts` opens the wallet page, shows each account twice, and checks that no exit saw two of them. It times every opening and splits the first request on each route into name lookup, connection and answer. The result goes to the terminal and to `report/accounts.md`. `npm run accounts:costs` also measures idle routes under three of Nym's traffic settings. `npm run wallet` opens the same page to click through.
 
-One run on December 22, 2026, in Chrome 158 on one Windows laptop, against BSC testnet:
+Two earlier runs on December 22, 2026, in Chrome 158 on one Windows laptop, against BSC testnet. Each showed four accounts and then the first one again:
 
-- Four accounts were shown, then the first one again. They left through 5 different exits, and no exit carried two accounts.
-- First balance after 21.9 to 30.6 s. No refresh failed.
-- 59.8 MB up and 43.3 MB down in 260 s.
+| | Calls one by one | Calls in one batch |
+|---|---|---|
+| Exits used, and shared by two accounts | 5, none shared | 6, none shared |
+| First balance | 21.9 to 30.6 s | 19.8 to 27.5 s, and once 98.2 s |
+| Failed refreshes | 0 | 1 |
+| Data | 59.8 MB up, 43.3 MB down in 260 s | 65.7 MB up, 44.0 MB down in 312 s |
+
+The 98.2 s was one exit that brought its tunnel up in 10 s and then never delivered an answer. The wallet of that run tried it twice, then waited for the next refresh before it opened another route. Opening a second route after 15 s is the answer to that. It has offline tests, but no live run yet.
 
 | One idle route | Up | Down | Per hour |
 |---|---|---|---|
-| Nym's defaults | 136 KB/s | 100 KB/s | 0.85 GB |
-| Cover traffic off | not measured, the check timed out | | |
-| Cover traffic and steady stream off | 0 KB/s | 0 KB/s | 0 GB |
+| Nym's defaults, first run | 136 KB/s | 100 KB/s | 0.85 GB |
+| Nym's defaults, second run | 135 KB/s | 97 KB/s | 0.84 GB |
+| Cover traffic off, first run | the check timed out | | |
+| Cover traffic off, second run | 111 KB/s | 78 KB/s | 0.68 GB |
+| Cover traffic and steady stream off, both runs | 0 KB/s | 0 KB/s | 0 GB |
 
-What this run does not show:
+What these runs do not show:
 
-- It is one run on one laptop, with testnet reads only. No transaction was sent.
+- They are two runs on one laptop, with testnet reads only. No transaction was sent.
 - The list of what each exit carried comes from the wallet's own record of what it sent, not from a provider's log. The exit is a node key read from the Nym SDK's own log.
-- The linkability table above is a model. This run did not measure it.
+- The linkability table above is a model. These runs did not measure it.
 
 ## Cover traffic
 
-The wallet page keeps Nym's defaults: cover traffic and the steady packet stream are both on. Together they make it hard to see when you are really doing something. With both off an idle route costs nothing, but every packet that leaves is then a real one, so its timing shows. The wallet does not offer that. If it ever does, it has to be a choice you make yourself, with this cost stated.
+The wallet page keeps Nym's defaults: cover traffic and the steady packet stream are both on. Together they make it hard to see when you are really doing something. Turning off cover traffic alone saved about a fifth of the data in the one run that measured it. With both off an idle route costs nothing, but every packet that leaves is then a real one, so its timing shows. The wallet does not offer that. If it ever does, it has to be a choice you make yourself, with this cost stated.
 
 `npm run live` turns cover traffic **off**, which is faster and weaker: someone watching both ends of the mixnet can match timing more easily. The report states the setting. `npm run live:cover` leaves it on.
 

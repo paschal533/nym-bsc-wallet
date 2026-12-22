@@ -25,7 +25,6 @@ export interface AccountsOptions {
  */
 export class Accounts {
   private cores = new Map<Address, WalletCore>();
-  private checked = new Set<Address>();
   private pool: RoutePool;
   private clocks: RefreshClocks;
   private current?: Address;
@@ -35,10 +34,13 @@ export class Accounts {
     this.clocks = new RefreshClocks((a) => this.refresh(a as Address), o.clock);
   }
 
-  /** Adds an account and touches no network. A fresh throwaway key unless one is given. */
+  /**
+   * Adds an account and touches no network. A fresh throwaway key unless one is given.
+   * viem does not retry here. The pool does, on another route, and a retry on a dead one only waits.
+   */
   add(privateKey?: Hex): Address {
     let address: Address | undefined;
-    const core = createWalletCore({ rpcUrl: this.o.rpcUrl, privateKey, fetchFn: (u, i) => this.pool.fetchFor(address!)(u, i) });
+    const core = createWalletCore({ rpcUrl: this.o.rpcUrl, privateKey, timeoutMs: 150_000, retries: 0, fetchFn: (u, i) => this.pool.fetchFor(address!)(u, i) });
     address = core.account.address;
     if (!this.cores.has(address)) this.cores.set(address, core);
     return address;
@@ -85,13 +87,8 @@ export class Accounts {
       const c = this.core(a);
       const wanted = this.o.tokens ?? [];
       // Asked together, so they go out as one batch. If the chain check fails, none of it is shown.
-      const [, block, native, ...held] = await Promise.all([
-        this.checked.has(a) ? undefined : c.checkChain(),
-        c.blockNumber(),
-        c.nativeBalance(),
-        ...wanted.map((t) => c.tokenBalance(t)),
-      ]);
-      this.checked.add(a);
+      // The chain check goes along every time, so every refresh of every account has the same shape.
+      const [, block, native, ...held] = await Promise.all([c.checkChain(), c.blockNumber(), c.nativeBalance(), ...wanted.map((t) => c.tokenBalance(t))]);
       const tokens = Object.fromEntries(wanted.map((t, k) => [t, held[k]])) as Record<Address, bigint>;
       this.o.onState?.(a, { block, native, tokens });
     } catch (e) {

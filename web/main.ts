@@ -2,11 +2,14 @@ import { formatEther } from 'viem';
 import { Accounts, type AccountState } from '../src/accounts.js';
 import { DEFAULT_RPC_URL, TESTNET_TOKENS } from '../src/config.js';
 import { providerView, short, type Sent } from '../src/providerview.js';
-import { runWalk } from '../src/walk.js';
+import type { Route } from '../src/route.js';
+import type { RouteState } from '../src/routepool.js';
+import { runWalk, WALK } from '../src/walk.js';
 import { openBrowserRoute } from './browser-route.js';
 
 const $ = (id: string) => document.getElementById(id)!;
-const walk = new URLSearchParams(location.search).has('walk');
+const query = new URLSearchParams(location.search);
+const walk = query.has('walk');
 const tell = (path: string, body: unknown) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
 const say = (line: string) => { $('log').append(`${line}\n`); if (walk) void tell('/say', { line }); };
 
@@ -14,7 +17,7 @@ const sent: Sent[] = [];
 const errors: string[] = [];
 const rows = new Map<string, { state?: AccountState; route: string }>();
 let listener: (a: string, s: AccountState) => void = () => {};
-let opened: (a: string) => void = () => {};
+let onRoute: (a: string, s: RouteState, r?: Route, why?: string) => void = () => {};
 
 const accounts = new Accounts({
   rpcUrl: DEFAULT_RPC_URL,
@@ -24,7 +27,14 @@ const accounts = new Accounts({
   pool: {
     maxOpen: 4,
     onCall: (c) => { sent.push({ t: Date.now(), exit: c.exit, body: c.body }); draw(); },
-    onChange: (a, s, r) => { if (s === 'open') opened(a); rows.get(a)!.route = s === 'opening' ? 'opening…' : s === 'open' ? `exit ${r?.exit ? short(r.exit) : 'open'}` : 'closed'; draw(); },
+    onChange: (a, s, r, why) => {
+      const text = { opening: 'opening…', open: `exit ${r?.exit ? short(r.exit) : 'open'}`, retrying: 'that route is slow, trying another…', closed: 'closed' };
+      rows.get(a)!.route = text[s];
+      onRoute(a, s, r, why);
+      draw();
+    },
+    // The walk times every part of a first request, and rests routes sooner to save data.
+    ...(walk ? { debug: true, idleMs: WALK.idleMs } : {}),
   },
   // Quicker in the walk, so each account refreshes a few times while it is shown.
   clock: walk ? { meanMs: 9_000, minMs: 4_000 } : undefined,
@@ -77,7 +87,7 @@ $('leak').addEventListener('click', () => {
 
 if (walk) {
   try {
-    const result = await runWalk({ accounts, sent, errors, openRoute: openBrowserRoute, say, onState: (f) => { listener = f; }, onOpen: (f) => { opened = f; } });
+    const result = await runWalk({ accounts, sent, errors, openRoute: openBrowserRoute, say, onState: (f) => { listener = f; }, onRoute: (f) => { onRoute = f; }, costs: query.has('costs') });
     say(result.pass ? 'Passed. You can close this tab.' : `Not passed: ${result.why.join('; ')}`);
     await tell('/done', { result, agent: navigator.userAgent });
   } catch (e) {

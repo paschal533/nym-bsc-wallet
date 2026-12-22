@@ -23,6 +23,8 @@ export interface RouteOptions {
   /** Pin one exit (a Nym address). Left out, the SDK picks one at random, weighted by performance. */
   exit?: string;
   setupTimeoutMs?: number;
+  /** Have the SDK log its lookups and connections, so a slow start can be explained. */
+  debug?: boolean;
 }
 
 export type OpenRoute = (opts?: RouteOptions) => Promise<Route>;
@@ -32,7 +34,7 @@ export type OpenRoute = (opts?: RouteOptions) => Promise<Route>;
 export interface WireRequest { url: string; method: string; headers: Array<[string, string]>; body?: string }
 export interface WireResponse { status: number; statusText: string; headers: Array<[string, string]>; body: ArrayBuffer | Uint8Array }
 export type ToWorker =
-  | { id: number; do: 'setup'; clientId: string; coverTraffic: boolean; steadyStream: boolean; exit?: string }
+  | { id: number; do: 'setup'; clientId: string; coverTraffic: boolean; steadyStream: boolean; exit?: string; debug?: boolean }
   | { id: number; do: 'fetch'; req: WireRequest }
   | { id: number; do: 'disconnect' };
 export type FromWorker = { id: number; ok: unknown } | { id: number; error: string } | { meter: Meter };
@@ -61,6 +63,7 @@ export const serveRoute = (port: Pick<Port, 'post' | 'onMessage'>, mix: MixModul
           disableCoverTraffic: !m.coverTraffic,
           disablePoissonTraffic: !m.steadyStream,
           connectTimeoutMs: 60_000,
+          ...(m.debug ? { debug: true } : {}),
           ...(m.exit ? { preferredIpr: m.exit } : {}),
         });
       case 'fetch': {
@@ -141,7 +144,7 @@ export const openRouteOn = async (spawn: (clientId: string) => Port, opts: Route
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
-      ask({ do: 'setup', clientId, coverTraffic: opts.coverTraffic ?? true, steadyStream: opts.steadyStream ?? true, exit: opts.exit }),
+      ask({ do: 'setup', clientId, coverTraffic: opts.coverTraffic ?? true, steadyStream: opts.steadyStream ?? true, exit: opts.exit, debug: opts.debug }),
       new Promise((_, no) => { timer = setTimeout(() => no(new Error(`no tunnel after ${Math.round(limit / 1000)} s`)), limit); }),
     ]);
   } catch (e) {

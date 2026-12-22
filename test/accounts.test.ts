@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Accounts, type AccountState } from '../src/accounts.js';
 import { providerView, type Sent } from '../src/providerview.js';
-import { renderWalk, runWalk } from '../src/walk.js';
+import { firstContact, renderWalk, runWalk } from '../src/walk.js';
 import { DEFAULT_RPC_URL, TESTNET_TOKENS } from '../src/config.js';
 import { emptyMeter } from '../src/meter.js';
 import { nextGap, RefreshClocks } from '../src/refresh.js';
 import type { OpenRoute } from '../src/route.js';
-import { RoutePool } from '../src/routepool.js';
+import { RoutePool, type PoolOptions } from '../src/routepool.js';
 import { fakeRpc } from './fake-rpc.js';
 
 /** Records what each route carried, as the provider behind its exit would see it. */
@@ -57,21 +57,101 @@ describe('route pool', () => {
     expect(r.live()).toBeLessThanOrEqual(2);
   });
 
-  it('gives up a silent exit and opens a new route, never going direct', async () => {
+  /** Routes that take 10 s to open. `answers[n]` is how long exit n takes, or 'never', or 'error'. */
+  const timed = (answers: Array<number | 'never' | 'error' | 429>, setup: Array<number | 'never'> = []) => {
+    const r = routes();
+    let k = 0;
+    const open: OpenRoute = async (o) => {
+      const i = k++, s = setup[i] ?? 10_000;
+      await new Promise((ok) => { if (s !== 'never') setTimeout(ok, s); });
+      const route = await r.open(o), a = answers[i] ?? 1_000;
+      return { ...route, fetch: async (u, init) => {
+        const res = await route.fetch(u, init);
+        if (a === 429) return new Response('', { status: 429 });
+        await new Promise((ok) => { if (typeof a === 'number') setTimeout(ok, a); else if (a === 'error') setTimeout(ok, 500); });
+        if (a === 'error') throw new Error('operation timed out');
+        return res;
+      } };
+    };
+    const states: string[] = [];
+    const p = new RoutePool(open, { onChange: (_a, s, _r, why) => states.push(why ? `${s}: ${why}` : s) });
+    const time = async () => {
+      const t0 = Date.now();
+      let at = NaN;
+      const got = p.fetchFor('a')('https://x', call).then((x) => { at = (Date.now() - t0) / 1000; return x.status; }, (e: Error) => { at = (Date.now() - t0) / 1000; return e.message; });
+      await vi.advanceTimersByTimeAsync(170_000);
+      return [await got, at];
+    };
+    return { r, p, states, time, count: () => k };
+  };
+
+  it('opens a second route beside a silent one after 15 s, and says so', async () => {
     const direct = vi.spyOn(globalThis, 'fetch');
-    const r = routes({ fail: (n) => n === 0 });
-    const p = new RoutePool(r.open, { maxFailures: 2 });
-    const f = p.fetchFor('a');
-    await expect(f('https://x', call)).rejects.toThrow('exit silent');
-    await expect(f('https://x', call)).rejects.toThrow('exit silent');
-    expect((await f('https://x', call)).status).toBe(200);
-    expect(r.all.map((x) => x.open)).toEqual([false, true]);
+    const t = timed(['never', 1_000]);
+    expect(await t.time()).toEqual([200, 36]); // 10 s tunnel, 15 s patience, 10 s tunnel, 1 s answer
+    expect(t.states.slice(0, 5)).toEqual(['opening', 'open', 'retrying: no answer 15 s after the tunnel came up', 'open', 'open']);
+    expect(t.r.all[0].open).toBe(false);
     expect(direct).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first route if it answers after all, and closes the spare', async () => {
+    const t = timed([20_000, 60_000]);
+    expect(await t.time()).toEqual([200, 30]);
+    expect(t.count()).toBe(2);
+    expect(t.r.live()).toBe(0); // both closed by now, one as the loser and one for resting
+  });
+
+  it('moves on at once when a route fails or a new exit is refused', async () => {
+    expect(await timed(['error']).time()).toEqual([200, 21.5]);
+    expect(await timed([429]).time()).toEqual([200, 21]);
+  });
+
+  it('does not wait for a tunnel that never comes up', async () => {
+    expect(await timed([1_000, 1_000], ['never']).time()).toEqual([200, 36]);
+  });
+
+  it('gives up after three routes, with the last error', async () => {
+    const t = timed(['error', 'error', 'error', 'error']);
+    expect(await t.time()).toEqual(['operation timed out', 31.5]);
+    expect([t.count(), t.p.openAccounts(), t.r.live()]).toEqual([3, [], 0]);
+  });
+
+  it('opens one spare, not two, when two calls wait on the same silent route', async () => {
+    const t = timed(['never', 1_000]);
+    const both = [t.p.fetchFor('a')('https://x', call), t.p.fetchFor('a')('https://x', call)];
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect((await Promise.all(both)).map((x) => x.status)).toEqual([200, 200]);
+    expect(t.count()).toBe(2);
+  });
+
+  it('replaces a route that worked before and then went silent', async () => {
+    let quiet = false;
+    const r = routes();
+    const p = new RoutePool(async (o) => {
+      const route = await r.open(o), first = r.all.length === 1;
+      return { ...route, fetch: (u, i) => (quiet && first ? new Promise(() => {}) : route.fetch(u, i)) };
+    }, {});
+    await p.fetchFor('a')('https://x', call);
+    quiet = true;
+    const again = p.fetchFor('a')('https://x', call);
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect((await again).status).toBe(200);
+    expect(r.all.map((x) => x.open)).toEqual([false, true]);
+  });
+
+  it('does not reopen a route that was closed on purpose', async () => {
+    const t = timed([5_000]);
+    const got = expect(t.p.fetchFor('a')('https://x', call)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const shut = t.p.closeAll();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await shut; await got;
+    expect([t.count(), t.r.live()]).toEqual([1, 0]);
   });
 
   it('frees the place of a setup that failed', async () => {
     const r = routes({ setupFails: 1 });
-    const p = new RoutePool(r.open, { maxOpen: 1 });
+    const p = new RoutePool(r.open, { maxOpen: 1, maxTries: 1 });
     await expect(p.fetchFor('a')('https://x', call)).rejects.toThrow('no tunnel');
     expect((await p.fetchFor('b')('https://x', call)).status).toBe(200);
   });
@@ -92,7 +172,7 @@ describe('exits and data', () => {
 
   it('fails rather than share when every exit offered is taken', async () => {
     const r = routes({ exits: Array(9).fill('X') });
-    const p = new RoutePool(r.open, {});
+    const p = new RoutePool(r.open, { maxTries: 1 });
     await p.fetchFor('a')('https://x', call);
     await expect(p.fetchFor('b')('https://x', call)).rejects.toThrow(/already used/);
     expect(r.live()).toBe(1);
@@ -112,15 +192,16 @@ describe('exits and data', () => {
 describe('the walk through every account', () => {
   const walk = async (exits?: string[]) => {
     const r = routes({ exits });
+    let onRoute: (...x: Parameters<NonNullable<PoolOptions['onChange']>>) => void = () => {};
     const sent: Sent[] = [], errors: string[] = [];
     let listener: (a: string, s: AccountState) => void = () => {};
     const accounts = new Accounts({
       rpcUrl: DEFAULT_RPC_URL, openRoute: r.open, clock: { meanMs: 9_000, minMs: 4_000 },
-      pool: { onCall: (c) => sent.push({ t: Date.now(), exit: c.exit, body: c.body }) },
+      pool: { idleMs: 20_000, onChange: (...x) => onRoute(...x), onCall: (c) => sent.push({ t: Date.now(), exit: c.exit, body: c.body }) },
       onState: (a, s) => listener(a, s), onError: (_a, e) => errors.push(String(e)),
     });
     for (let i = 0; i < 4; i++) accounts.add();
-    const run = runWalk({ accounts, sent, errors, openRoute: r.open, say: () => {}, onState: (f) => { listener = f; }, onOpen: () => {}, now: () => Date.now() });
+    const run = runWalk({ accounts, sent, errors, openRoute: r.open, say: () => {}, onState: (f) => { listener = f; }, onRoute: (f) => { onRoute = f; }, costs: true, now: () => Date.now() });
     await vi.advanceTimersByTimeAsync(400_000);
     return { r, result: await run };
   };
@@ -128,8 +209,9 @@ describe('the walk through every account', () => {
   it('passes when no exit saw two accounts, and leaves nothing open', async () => {
     const { r, result } = await walk();
     expect(result.why).toEqual([]);
-    expect(result.steps.map((s) => s.refreshes > 0)).toEqual([true, true, true, true, true]);
-    expect(result.visitors.every((v) => v.addresses.length === 1 && /^1,2(,3)?$/.test(v.ids.join()))).toBe(true);
+    expect(result.steps.map((s) => s.refreshes > 0)).toEqual(Array(8).fill(true));
+    expect(new Set(result.visitors.map((v) => v.exit)).size).toBe(8); // the second round gets new routes
+    expect(result.visitors.every((v) => v.addresses.length === 1 && v.ids.join() === '1,2,3')).toBe(true);
     expect(result.costs.map((c) => c.works)).toEqual([true, true, true]);
     expect(r.live()).toBe(0);
     const md = renderWalk(result, 'test');
@@ -141,6 +223,18 @@ describe('the walk through every account', () => {
     const { result } = await walk([]);
     expect(result.pass).toBe(false);
     expect(result.why.join()).toContain('cannot vouch');
+  });
+
+  it('splits a first request into its parts, and admits what the log did not say', () => {
+    const line = (ms: number, l: string) => ({ ms, line: l });
+    const trail = [
+      line(10_000, "[dns] resolving 'rpc.test' over DoH..."), line(18_000, "[dns] endpoint https://9.9.9.9/dns-query timed out for 'rpc.test'; rotating"),
+      line(21_000, "[dns] resolved 'rpc.test' => 192.0.2.9 via https://1.1.1.1/dns-query"), line(22_000, '[fetch] TCP connected to 192.0.2.9:8545'),
+      line(24_000, '[fetch] origin lock RELEASED for rpc.test:8545'), line(25_500, '[fetch] 200 OK (300 bytes, reusable=true)'),
+    ];
+    const of = (t: typeof trail) => firstContact('a', { exit: 'X', meter: () => ({ ...emptyMeter(), trail: t }) });
+    expect(of(trail)).toMatchObject({ lookupMs: 11_000, resolver: '1.1.1.1', failedLookups: 1, connectMs: 3_000, answerMs: 1_500 });
+    expect(of(trail.slice(0, 2))).toMatchObject({ failedLookups: 1, lookupMs: undefined, connectMs: undefined, answerMs: undefined });
   });
 
   it('spots two accounts behind one exit', () => {
@@ -184,9 +278,8 @@ describe('several accounts', () => {
     expect(new Set(seen)).toEqual(new Set([a, b]));
     const who = r.all.map((x) => w.list.filter((adr) => x.bodies.join().toLowerCase().includes(adr.slice(2).toLowerCase())));
     expect(who).toEqual([[a], [b]]);
-    // One batch per refresh, counted from 1 whatever the account did before.
-    for (const s of r.all.flatMap((x) => x.bodies)) { const ids = JSON.parse(s).map((c: { id: number }) => c.id); expect(ids).toEqual(ids.map((_: number, i: number) => i + 1)); }
-    expect(r.all[0].bodies.map((s) => JSON.parse(s).length)[0]).toBe(4);
+    // Every refresh is the same batch, whether the account is new, returning or already open.
+    for (const s of r.all.flatMap((x) => x.bodies)) { expect(JSON.parse(s).map((c: { id: number; method: string }) => [c.id, c.method])).toEqual([[1, 'eth_chainId'], [2, 'eth_blockNumber'], [3, 'eth_getBalance'], [4, 'eth_call']]); }
   });
 
   it('refreshes only the account on screen, and touches no other one', async () => {

@@ -34,9 +34,9 @@ export interface WalletCore {
  * Wallet core. The key lives in memory only and is a fresh throwaway key unless one
  * is passed in. The client's only network path is fetchFn.
  */
-export const createWalletCore = (opts: { rpcUrl: string; fetchFn: FetchFn; privateKey?: Hex; timeoutMs?: number }): WalletCore => {
+export const createWalletCore = (opts: { rpcUrl: string; fetchFn: FetchFn; privateKey?: Hex; timeoutMs?: number; retries?: number }): WalletCore => {
   const account = privateKeyToAccount(opts.privateKey ?? generatePrivateKey());
-  const client = createPublicClient({ chain: CHAIN, transport: mixnetTransport(opts.rpcUrl, opts.fetchFn, opts.timeoutMs) });
+  const client = createPublicClient({ chain: CHAIN, transport: mixnetTransport(opts.rpcUrl, opts.fetchFn, opts.timeoutMs, opts.retries) });
   const me = (a?: Address) => a ?? account.address;
   return {
     client: client as PublicClient,

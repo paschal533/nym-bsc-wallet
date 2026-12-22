@@ -27,6 +27,7 @@
     "live:cover": "tsx scripts/live-node.ts --cover",
     "wallet": "vite build && tsx scripts/accounts.ts --by-hand",
     "accounts": "vite build && tsx scripts/accounts.ts",
+    "accounts:costs": "vite build && tsx scripts/accounts.ts --costs",
     "linkability": "tsx scripts/linkability.ts",
     "routes": "vite build && tsx scripts/routes.ts",
     "routes:node": "tsx scripts/routes.ts --node"

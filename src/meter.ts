@@ -13,9 +13,11 @@ export interface Meter {
   blocked: string[];
   /** The SDK's own last log lines, for working out what went wrong. */
   log: string[];
+  /** The SDK's first name lookup and connection lines, with ms since the worker started. Debug only. */
+  trail: Array<{ ms: number; line: string }>;
 }
 
-export const emptyMeter = (): Meter => ({ sent: 0, received: 0, wasmBytes: 0, gateways: [], blocked: [], log: [] });
+export const emptyMeter = (): Meter => ({ sent: 0, received: 0, wasmBytes: 0, gateways: [], blocked: [], log: [], trail: [] });
 
 /**
  * Source text that runs before the Nym SDK in the worker that holds the tunnel. It counts bytes
@@ -24,7 +26,8 @@ export const emptyMeter = (): Meter => ({ sent: 0, received: 0, wasmBytes: 0, ga
  * something that only works inside the bundle.
  */
 export const meterSource = (report: string): string => `(() => {
-  const m = { sent: 0, received: 0, wasmBytes: 0, gateways: [], blocked: [], log: [] };
+  const m = { sent: 0, received: 0, wasmBytes: 0, gateways: [], blocked: [], log: [], trail: [] };
+  const born = performance.now();
   const report = ${report};
   const size = (d) => typeof d === 'string' ? d.length : d && (d.byteLength ?? d.size) || 0;
   let memory;
@@ -48,6 +51,7 @@ export const meterSource = (report: string): string => `(() => {
       const line = a.map(String).join(' ');
       m.log.push(k + ': ' + line.slice(0, 300));
       if (m.log.length > 40) m.log.shift();
+      if (/^\\[(dns|fetch)\\]/.test(line) && m.trail.length < 40) m.trail.push({ ms: performance.now() - born, line: line.slice(0, 200) });
       const to = /connecting to IPR [^\\s@]+@([1-9A-HJ-NP-Za-km-z]+)/.exec(line);
       if (to) { m.exit = to[1]; report(m); }
       f.apply(console, a);
