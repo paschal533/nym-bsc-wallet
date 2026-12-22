@@ -17,7 +17,7 @@ export interface Step {
   retries: string[];
 }
 /** The SDK's own first steps on one route, from its debug log. */
-export interface FirstContact { account: string; exit?: string; lookupMs?: number; resolver?: string; failedLookups: number; connectMs?: number; answerMs?: number }
+export interface FirstContact { account: string; exit?: string; lookupMs?: number; resolver?: string; /** Each resolver that failed first, and what the SDK said about it. */ failedLookups: string[]; connectMs?: number; answerMs?: number }
 export interface Cost { name: string; upKBps: number; downKBps: number; works: boolean; error?: string }
 export interface WalkResult { steps: Step[]; visitors: Visitor[]; errors: string[]; usage: { sent: number; received: number }; walkMs: number; contacts: FirstContact[]; costs: Cost[]; pass: boolean; why: string[] }
 
@@ -73,7 +73,10 @@ export const firstContact = (account: string, route: Pick<Route, 'exit' | 'meter
   return {
     account, exit: route.exit,
     lookupMs: gap(ask, found), resolver: found && / via https:\/\/([^/]+)/.exec(found.line)?.[1],
-    failedLookups: t.filter((x) => /^\[dns\] endpoint .*(timed out|failed) for/.test(x.line)).length,
+    failedLookups: t.flatMap((x) => {
+      const m = /^\[dns\] endpoint https:\/\/([^/]+)\S* (timed out|failed) for '[^']*'(?:: (.*))?; rotating$/.exec(x.line);
+      return m && ask ? [`${m[1]} ${m[3] ?? m[2]} after ${((x.ms - ask.ms) / 1000).toFixed(1)} s`] : [];
+    }),
     connectMs: gap(found, joined), answerMs: gap(joined, answer),
   };
 };
@@ -147,7 +150,7 @@ export const renderWalk = (r: WalkResult, where: string): string => {
     ...r.steps.map((s) => `| ${short(s.account)} | ${sec(s.routeMs)} | ${s.firstLoadMs === undefined ? 'never' : sec(s.firstLoadMs)} | ${s.retries.length + 1}${s.retries.length ? ` (${s.retries.join('; ')})` : ''} | ${s.refreshes} |`), '',
     '## First request on each route', '', 'Timed by the Nym SDK\'s debug log, after the tunnel was up. A route that lost to another shows only what it got through.', '',
     '| Account | Exit node | Name lookup | Failed lookups | Connect and TLS | Answer |', '|---|---|---|---|---|---|',
-    ...r.contacts.map((c) => `| ${short(c.account)} | ${short(c.exit ?? 'not known')} | ${sec(c.lookupMs)}${c.resolver ? ` (${c.resolver})` : ''} | ${c.failedLookups} | ${sec(c.connectMs)} | ${sec(c.answerMs)} |`), '',
+    ...r.contacts.map((c) => `| ${short(c.account)} | ${short(c.exit ?? 'not known')} | ${sec(c.lookupMs)}${c.resolver ? ` (${c.resolver})` : ''} | ${c.failedLookups.map((f) => f.replace(/\|/g, '/').slice(0, 120)).join('; ') || 'none'} | ${sec(c.connectMs)} | ${sec(c.answerMs)} |`), '',
     '## What the RPC provider can group', '', 'Built from the wallet\'s own record of what it sent, not from the provider\'s log.', '',
     '| Exit node | Accounts it asked about | Requests | Request ids |', '|---|---|---|---|',
     ...r.visitors.map((v) => `| ${short(v.exit)} | ${v.addresses.map(short).join(', ') || 'none'} | ${v.calls} | ${v.ids.join(', ')} |`), '',

@@ -31,6 +31,9 @@ describe('one route in its own worker', () => {
     await openRouteOn(b.spawn, { coverTraffic: false, exit: 'nym-address' });
     expect(a.setups[0].clientId).not.toBe(b.setups[0].clientId);
     expect(a.setups[0]).toMatchObject({ disableCoverTraffic: false });
+    // Lookups stay in the tunnel: every resolver is https on a bare IP, so nothing is looked up to reach it.
+    for (const u of a.setups[0].dohEndpoints as string[]) expect(u).toMatch(/^https:\/\/\d+\.\d+\.\d+\.\d+\/dns-query$/);
+    expect((a.setups[0].dohEndpoints as string[])[0]).toBe('https://1.1.1.1/dns-query');
     expect(a.setups[0]).not.toHaveProperty('preferredIpr');
     expect(b.setups[0]).toMatchObject({ disableCoverTraffic: true, preferredIpr: 'nym-address' });
   });

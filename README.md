@@ -94,7 +94,9 @@ The third run also timed the first request on each route, from the Nym SDK's deb
 | Connection and TLS | 1.9 to 3.5 s |
 | Answer | 0.6 to 1.2 s |
 
-The lookup is most of it. On all eight routes the first resolver failed and the second, 1.1.1.1, answered.
+The lookup is most of it. On all eight routes the first resolver failed and the second, 1.1.1.1, answered. The Nym SDK asks Quad9 (9.9.9.9), then Cloudflare (1.1.1.1), then Google (8.8.8.8). The run did not record why Quad9 failed. The wallet now asks Cloudflare first, through the SDK's own `dohEndpoints` option. That has not run live yet.
+
+Every lookup still goes through the mixnet, so a resolver sees an exit's address and the RPC's name, not yours. Nym puts Quad9 first as the more private choice, so this trades some of that preference for time. In that run it was Cloudflare that answered every time anyway. Skipping the lookup with a fixed IP is not an option here: the TLS certificate is checked against the RPC's name, and the provider can move to another address at any time.
 
 | One idle route | Up | Down | Per hour |
 |---|---|---|---|

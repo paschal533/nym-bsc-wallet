@@ -34,3 +34,11 @@ export const IP_ECHO_URLS = ['https://api.ipify.org', 'https://icanhazip.com', '
 
 /** Documentation IP (RFC 5737) that replaces the real direct IP in anything published. */
 export const REDACTED_IP = '203.0.113.7';
+
+/**
+ * Name resolvers, asked over HTTPS from inside the tunnel, in this order. These are the SDK's own
+ * three. The SDK asks Quad9 first, but on all 8 routes of a live run on December 22, 2026, that
+ * failed and Cloudflare then answered, after 8 to 12 s in all. So Cloudflare goes first here. It
+ * sees what it already saw: an exit's address asking for the RPC's name, never the wallet's own.
+ */
+export const RESOLVERS = ['https://1.1.1.1/dns-query', 'https://9.9.9.9/dns-query', 'https://8.8.8.8/dns-query'] as const;

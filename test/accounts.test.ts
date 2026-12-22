@@ -233,8 +233,10 @@ describe('the walk through every account', () => {
       line(24_000, '[fetch] origin lock RELEASED for rpc.test:8545'), line(25_500, '[fetch] 200 OK (300 bytes, reusable=true)'),
     ];
     const of = (t: typeof trail) => firstContact('a', { exit: 'X', meter: () => ({ ...emptyMeter(), trail: t }) });
-    expect(of(trail)).toMatchObject({ lookupMs: 11_000, resolver: '1.1.1.1', failedLookups: 1, connectMs: 3_000, answerMs: 1_500 });
-    expect(of(trail.slice(0, 2))).toMatchObject({ failedLookups: 1, lookupMs: undefined, connectMs: undefined, answerMs: undefined });
+    expect(of(trail)).toMatchObject({ lookupMs: 11_000, resolver: '1.1.1.1', failedLookups: ['9.9.9.9 timed out after 8.0 s'], connectMs: 3_000, answerMs: 1_500 });
+    const refused = [trail[0], line(11_500, "[dns] endpoint https://9.9.9.9/dns-query failed for 'rpc.test': IO error: refused; rotating")];
+    expect(of(refused).failedLookups).toEqual(['9.9.9.9 IO error: refused after 1.5 s']);
+    expect(of(trail.slice(0, 2))).toMatchObject({ failedLookups: ['9.9.9.9 timed out after 8.0 s'], lookupMs: undefined, connectMs: undefined, answerMs: undefined });
   });
 
   it('spots two accounts behind one exit', () => {
